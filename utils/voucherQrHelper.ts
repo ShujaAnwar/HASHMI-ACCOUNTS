@@ -142,3 +142,131 @@ export const generateQRCodeDataUrl = async (
     return '';
   }
 };
+
+export interface VerifiedDetailedVoucherPayload {
+  vNo: string;
+  mNo?: string;
+  date: string;
+  brand: string;
+  type: string;
+  pkg?: string;
+  code?: string;
+  head: string;
+  wa?: string;
+  st: string;
+  paxCount: number;
+  nights: number;
+  hotels?: { city: string; hotel: string; checkin: string; checkout: string; nights: number }[];
+  flights?: { dir: string; no: string; sector: string; dep: string; arr: string }[];
+}
+
+export const encodeDetailedVoucherData = (dv: {
+  voucherNo: string;
+  manualNo?: string;
+  voucherDate: string;
+  brandName: string;
+  typeLabel: string;
+  packageName: string;
+  packageCode: string;
+  familyHead: string;
+  whatsapp: string;
+  status: string;
+  mutamers: any[];
+  accommodations: any[];
+  flights: any[];
+}): string => {
+  try {
+    const totalNights = (dv.accommodations || []).reduce((s, a) => s + (Number(a.nights) || 0), 0);
+    const payload: VerifiedDetailedVoucherPayload = {
+      vNo: dv.voucherNo,
+      mNo: dv.manualNo || undefined,
+      date: dv.voucherDate,
+      brand: dv.brandName,
+      type: dv.typeLabel,
+      pkg: dv.packageName,
+      code: dv.packageCode,
+      head: dv.familyHead,
+      wa: dv.whatsapp,
+      st: dv.status,
+      paxCount: (dv.mutamers || []).length,
+      nights: totalNights,
+      hotels: (dv.accommodations || []).slice(0, 4).map((a) => ({
+        city: a.city,
+        hotel: a.orSimilar ? `${a.hotelName} OR SIMILAR` : a.hotelName,
+        checkin: a.checkin,
+        checkout: a.checkout,
+        nights: Number(a.nights) || 0,
+      })),
+      flights: (dv.flights || []).slice(0, 4).map((f) => ({
+        dir: f.direction,
+        no: f.flightNo,
+        sector: f.sector,
+        dep: f.depDatetime,
+        arr: f.arrDatetime,
+      })),
+    };
+    const jsonStr = JSON.stringify(payload);
+    if (typeof window !== 'undefined') {
+      return btoa(encodeURIComponent(jsonStr));
+    }
+    return Buffer.from(jsonStr).toString('base64');
+  } catch (e) {
+    console.error('Failed to encode detailed voucher for QR:', e);
+    return '';
+  }
+};
+
+export const decodeDetailedVoucherData = (encodedData: string): VerifiedDetailedVoucherPayload | null => {
+  try {
+    const jsonStr =
+      typeof window !== 'undefined'
+        ? decodeURIComponent(atob(encodedData))
+        : Buffer.from(encodedData, 'base64').toString('utf-8');
+    return JSON.parse(jsonStr);
+  } catch (e) {
+    console.error('Failed to decode detailed voucher payload:', e);
+    return null;
+  }
+};
+
+export const getDetailedVoucherVerificationUrl = (
+  dv: {
+    id: string;
+    voucherNo: string;
+    manualNo?: string;
+    voucherDate: string;
+    brandName: string;
+    typeLabel: string;
+    packageName: string;
+    packageCode: string;
+    familyHead: string;
+    whatsapp: string;
+    status: string;
+    mutamers: any[];
+    accommodations: any[];
+    flights: any[];
+  },
+  config?: AppConfig
+): string => {
+  const vNo = encodeURIComponent(dv.voucherNo || '');
+  const id = encodeURIComponent(dv.id || '');
+  const encoded = encodeDetailedVoucherData(dv);
+  const dataParam = encoded ? `&d=${encodeURIComponent(encoded)}` : '';
+
+  const customWebUrl = (config as any)?.publicWebUrl || (config as any)?.verificationUrl;
+  if (customWebUrl && typeof customWebUrl === 'string' && customWebUrl.startsWith('http')) {
+    const cleanBase = customWebUrl.replace(/\/+$/, '');
+    return `${cleanBase}/?verifyDetailed=${vNo}&id=${id}${dataParam}`;
+  }
+
+  if (typeof window !== 'undefined') {
+    if (window.location.protocol === 'file:') {
+      return `travelledger://voucher?verifyDetailed=${vNo}&id=${id}${dataParam}`;
+    }
+    const origin = window.location.origin;
+    const pathname = window.location.pathname || '/';
+    return `${origin}${pathname}?verifyDetailed=${vNo}&id=${id}${dataParam}`;
+  }
+
+  return `https://travelledger.pro/?verifyDetailed=${vNo}&id=${id}${dataParam}`;
+};

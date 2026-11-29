@@ -13,6 +13,7 @@ import AutoBackupManager from './components/AutoBackupManager';
 import AutoRefreshManager from './components/AutoRefreshManager';
 import DailyBriefingModal from './components/DailyBriefingModal';
 import DigitalVoucherVerification from './components/DigitalVoucherVerification';
+import DetailedVoucherVerification from './components/DetailedVoucherVerification';
 import { AccountType, AppConfig, Voucher, Account } from './types';
 import { getConfig, invalidateDbCache, getAccounts, getVouchers } from './services/db';
 import { invalidateHajiCache } from './services/HajiService';
@@ -31,6 +32,11 @@ const App: React.FC = () => {
   
   // Public QR Code verification from URL parameters
   const [publicVerifyParams, setPublicVerifyParams] = useState<{
+    data?: string;
+    num?: string;
+    id?: string;
+  } | null>(null);
+  const [publicDetailedVerifyParams, setPublicDetailedVerifyParams] = useState<{
     data?: string;
     num?: string;
     id?: string;
@@ -87,17 +93,26 @@ const App: React.FC = () => {
     // Check for public QR verification parameters in URL
     if (typeof window !== 'undefined') {
       const urlParams = new URLSearchParams(window.location.search);
-      const rawVerify = urlParams.get('verify');
-      const verifyData = urlParams.get('d') || urlParams.get('data') || (rawVerify && rawVerify.length > 50 ? rawVerify : undefined);
-      const vNum = urlParams.get('vNum') || urlParams.get('voucherNum') || urlParams.get('num') || (rawVerify && rawVerify.length <= 50 ? rawVerify : undefined);
-      const vId = urlParams.get('id') || urlParams.get('voucherId');
-
-      if (verifyData || vNum || vId) {
-        setPublicVerifyParams({
-          data: verifyData || undefined,
-          num: vNum || undefined,
-          id: vId || undefined
+      const rawDetailedVerify = urlParams.get('verifyDetailed');
+      if (rawDetailedVerify) {
+        setPublicDetailedVerifyParams({
+          num: rawDetailedVerify,
+          id: urlParams.get('id') || urlParams.get('voucherId') || undefined,
+          data: urlParams.get('d') || urlParams.get('data') || undefined,
         });
+      } else {
+        const rawVerify = urlParams.get('verify');
+        const verifyData = urlParams.get('d') || urlParams.get('data') || (rawVerify && rawVerify.length > 50 ? rawVerify : undefined);
+        const vNum = urlParams.get('vNum') || urlParams.get('voucherNum') || urlParams.get('num') || (rawVerify && rawVerify.length <= 50 ? rawVerify : undefined);
+        const vId = urlParams.get('id') || urlParams.get('voucherId');
+
+        if (verifyData || vNum || vId) {
+          setPublicVerifyParams({
+            data: verifyData || undefined,
+            num: vNum || undefined,
+            id: vId || undefined
+          });
+        }
       }
     }
 
@@ -243,6 +258,24 @@ const App: React.FC = () => {
   }
 
   // Standalone QR Code Public Verification Portal View (Accessible without login)
+  if (publicDetailedVerifyParams) {
+    return (
+      <DetailedVoucherVerification
+        encodedDataFromUrl={publicDetailedVerifyParams.data}
+        voucherNumFromUrl={publicDetailedVerifyParams.num}
+        voucherIdFromUrl={publicDetailedVerifyParams.id}
+        config={config}
+        isStandalonePage={true}
+        onClose={() => {
+          setPublicDetailedVerifyParams(null);
+          if (typeof window !== 'undefined') {
+            window.history.replaceState({}, document.title, window.location.pathname);
+          }
+        }}
+      />
+    );
+  }
+
   if (publicVerifyParams) {
     return (
       <DigitalVoucherVerification

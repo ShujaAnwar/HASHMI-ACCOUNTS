@@ -34,6 +34,7 @@ import { PackageVoucherForm } from './PackageVoucherForm';
 import { VoucherConfirmationModal } from './VoucherConfirmationModal';
 import DigitalVoucherVerification from './DigitalVoucherVerification';
 import VoucherQRCode from './VoucherQRCode';
+import DetailedVoucherModule from './DetailedVoucherModule';
 
 const amountToWords = (num: number): string => {
   const a = ['', 'One ', 'Two ', 'Three ', 'Four ', 'Five ', 'Six ', 'Seven ', 'Eight ', 'Nine ', 'Ten ', 'Eleven ', 'Twelve ', 'Thirteen ', 'Fourteen ', 'Fifteen ', 'Sixteen ', 'Seventeen ', 'Eighteen ', 'Nineteen '];
@@ -59,6 +60,7 @@ interface VouchersProps {
 }
 
 const Vouchers: React.FC<VouchersProps> = ({ config, refreshKey: globalRefreshKey, externalIntent, clearIntent }) => {
+  const [voucherSectionMode, setVoucherSectionMode] = useState<'EXISTING' | 'DETAILED'>('EXISTING');
   const [activeType, setActiveType] = useState<VoucherType>(VoucherType.HOTEL);
   const [showForm, setShowForm] = useState(false);
   const [formMode, setFormMode] = useState<'CREATE' | 'EDIT' | 'CLONE'>('CREATE');
@@ -158,6 +160,7 @@ const Vouchers: React.FC<VouchersProps> = ({ config, refreshKey: globalRefreshKe
 
   useEffect(() => {
     if (externalIntent) {
+      setVoucherSectionMode('EXISTING');
       if (externalIntent.type === 'EDIT') handleEdit(externalIntent.voucher);
       else if (externalIntent.type === 'VIEW') {
         setActiveType(externalIntent.voucher.type);
@@ -2886,6 +2889,50 @@ const Vouchers: React.FC<VouchersProps> = ({ config, refreshKey: globalRefreshKe
 
   return (
     <div className="space-y-6">
+      {/* Top Module Switcher: Existing Vouchers vs Detailed Voucher */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-2 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm no-print">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setVoucherSectionMode('EXISTING')}
+            className={`px-5 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider transition-all ${
+              voucherSectionMode === 'EXISTING'
+                ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm'
+                : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            Existing Voucher
+          </button>
+          <button
+            type="button"
+            onClick={() => setVoucherSectionMode('DETAILED')}
+            className={`px-5 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider transition-all flex items-center gap-2 ${
+              voucherSectionMode === 'DETAILED'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <span>Detailed Voucher</span>
+            <span className={`text-[9px] px-1.5 py-0.5 rounded font-black ${
+              voucherSectionMode === 'DETAILED'
+                ? 'bg-white/20 text-white'
+                : 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-300'
+            }`}>
+              NEW
+            </span>
+          </button>
+        </div>
+        <span className="text-[11px] font-semibold text-slate-400 px-2 hidden sm:inline">
+          {voucherSectionMode === 'EXISTING'
+            ? 'Standard Accounting & Ledger Vouchers'
+            : 'Customer Accommodation, Mutamers & Urdu Terms Voucher'}
+        </span>
+      </div>
+
+      {voucherSectionMode === 'DETAILED' ? (
+        <DetailedVoucherModule config={config} refreshKey={globalRefreshKey} />
+      ) : (
+      <>
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 no-print">
         <div className="flex bg-white dark:bg-slate-900 p-1.5 rounded-[1.5rem] md:rounded-2xl border dark:border-slate-800 shadow-sm overflow-x-auto w-full md:w-auto no-scrollbar scroll-smooth">
           {Object.values(VoucherType).map(t => {
@@ -3253,6 +3300,8 @@ const Vouchers: React.FC<VouchersProps> = ({ config, refreshKey: globalRefreshKe
           onCancel={handleCancelPendingVoucher}
           isSaving={isSaving}
         />
+      )}
+      </>
       )}
     </div>
   );

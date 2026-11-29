@@ -4,6 +4,11 @@ import { formatCurrency, formatDate } from '../utils/format';
 import { AppConfig, Account, Voucher } from '../types';
 import { supabase } from '../services/supabase';
 import * as XLSX from 'xlsx';
+import {
+  DEFAULT_DETAILED_VOUCHER_PREFIX,
+  DEFAULT_DETAILED_VOUCHER_URDU_TERMS,
+  DETAILED_VOUCHER_SQL_SCHEMA,
+} from '../utils/detailedVoucherDefaults';
 
 const safeForExcel = <T extends Record<string, any>>(arr: T[]): T[] => {
   return arr.map(item => {
@@ -526,6 +531,77 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ config: initialConfig, onCo
                       <p className="text-[8px] text-slate-400 font-bold uppercase ml-2">Note: Dynamic updates apply globally upon saving configuration.</p>
                     </div>
                   )}
+
+                  {/* Detailed Voucher Template Settings */}
+                  <div className="md:col-span-2 border-t dark:border-slate-800 pt-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 block">Detailed Voucher Settings</span>
+                        <span className="text-[10px] text-slate-500">Configure booking number prefix & default Urdu RTL terms template</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfig({ ...config, detailedVoucherUrduTerms: [...DEFAULT_DETAILED_VOUCHER_URDU_TERMS] })}
+                          className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-[10px] font-bold uppercase tracking-wider hover:bg-slate-200 transition-colors"
+                        >
+                          Reset Urdu Terms
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const current = config.detailedVoucherUrduTerms?.length
+                              ? config.detailedVoucherUrduTerms
+                              : DEFAULT_DETAILED_VOUCHER_URDU_TERMS;
+                            setConfig({ ...config, detailedVoucherUrduTerms: [...current, ''] });
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-[10px] font-bold uppercase tracking-wider hover:bg-indigo-700 transition-colors"
+                        >
+                          + Add Urdu Line
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="max-w-xs">
+                      <label className="text-[10px] font-bold text-slate-500 uppercase mb-1.5 block tracking-widest">Detailed Voucher Prefix</label>
+                      <input
+                        className="w-full bg-slate-50 dark:bg-slate-800 border-none rounded-xl p-3 font-black uppercase text-sm shadow-inner outline-none"
+                        value={config.detailedVoucherPrefix ?? DEFAULT_DETAILED_VOUCHER_PREFIX}
+                        onChange={e => setConfig({ ...config, detailedVoucherPrefix: e.target.value.toUpperCase() })}
+                        placeholder="UB-"
+                      />
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {(config.detailedVoucherUrduTerms?.length ? config.detailedVoucherUrduTerms : DEFAULT_DETAILED_VOUCHER_URDU_TERMS).map((line, idx) => (
+                        <div key={idx} className="flex items-start gap-2">
+                          <span className="text-xs font-bold text-slate-400 pt-3 w-5 text-center">{idx + 1}.</span>
+                          <textarea
+                            dir="rtl"
+                            rows={2}
+                            className="flex-1 bg-slate-50 dark:bg-slate-800 border-none rounded-xl p-3 font-urdu text-sm shadow-inner outline-none text-slate-800 dark:text-slate-200"
+                            value={line}
+                            onChange={e => {
+                              const current = [...(config.detailedVoucherUrduTerms?.length ? config.detailedVoucherUrduTerms : DEFAULT_DETAILED_VOUCHER_URDU_TERMS)];
+                              current[idx] = e.target.value;
+                              setConfig({ ...config, detailedVoucherUrduTerms: current });
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const current = (config.detailedVoucherUrduTerms?.length ? config.detailedVoucherUrduTerms : DEFAULT_DETAILED_VOUCHER_URDU_TERMS).filter((_, i) => i !== idx);
+                              setConfig({ ...config, detailedVoucherUrduTerms: current });
+                            }}
+                            className="p-2 mt-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg"
+                            title="Delete Urdu line"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -842,7 +918,7 @@ UPDATE app_config SET company_name = 'Hashmi Travel Solutions', app_subtitle = '
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS company_name TEXT;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS contact_number TEXT;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS logo_url TEXT;
-NOTIFY pgrst, 'reload schema';`}
+${DETAILED_VOUCHER_SQL_SCHEMA}`}
                    </pre>
                    <button 
                       type="button"
@@ -887,7 +963,7 @@ CREATE TABLE IF NOT EXISTS haji_master (
 );
 ALTER TABLE public.haji_master DISABLE ROW LEVEL SECURITY;
 GRANT ALL ON public.haji_master TO anon, authenticated, service_role;
-NOTIFY pgrst, 'reload schema';`;
+${DETAILED_VOUCHER_SQL_SCHEMA}`;
                          navigator.clipboard.writeText(sql);
                          triggerNotification("SQL Copied to Clipboard");
                       }}

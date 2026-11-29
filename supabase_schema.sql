@@ -196,6 +196,97 @@
         WHEN duplicate_object THEN NULL;
     END $$;
 
-    -- 12. CRITICAL: FORCE SCHEMA CACHE RELOAD
-    -- TIMESTAMP: 2026-04-28 09:12:00
+    -- 12. DETAILED ACCOMMODATION VOUCHER MODULE (STANDALONE TABLES)
+    ALTER TABLE public.app_config
+      ADD COLUMN IF NOT EXISTS detailed_voucher_prefix TEXT DEFAULT 'UB-',
+      ADD COLUMN IF NOT EXISTS detailed_voucher_urdu_terms JSONB DEFAULT '[]';
+
+    CREATE TABLE IF NOT EXISTS public.detailed_vouchers (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      voucher_no TEXT UNIQUE NOT NULL,
+      manual_no TEXT,
+      date DATE NOT NULL DEFAULT CURRENT_DATE,
+      customer_id UUID REFERENCES public.accounts(id),
+      vendor_id UUID REFERENCES public.accounts(id),
+      brand_name TEXT,
+      type_label TEXT DEFAULT 'ONLY ACCOMMODATION',
+      package_name TEXT,
+      package_code TEXT,
+      whatsapp TEXT,
+      family_head TEXT,
+      status TEXT DEFAULT 'Draft',
+      special_instructions TEXT,
+      terms_json JSONB DEFAULT '[]',
+      audit_log JSONB DEFAULT '[]',
+      created_by TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS public.voucher_mutamers (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      voucher_id UUID NOT NULL REFERENCES public.detailed_vouchers(id) ON DELETE CASCADE,
+      sort_order INTEGER DEFAULT 0,
+      passport TEXT,
+      name TEXT NOT NULL,
+      gender TEXT DEFAULT 'M',
+      pax_type TEXT DEFAULT 'Adult',
+      bed TEXT DEFAULT 'Yes',
+      mofa_no TEXT,
+      grp_no TEXT,
+      visa_no TEXT,
+      pnr TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS public.voucher_accommodations (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      voucher_id UUID NOT NULL REFERENCES public.detailed_vouchers(id) ON DELETE CASCADE,
+      sort_order INTEGER DEFAULT 0,
+      city TEXT,
+      hotel TEXT,
+      or_similar BOOLEAN DEFAULT FALSE,
+      view TEXT,
+      meal TEXT,
+      conf_no TEXT,
+      room_type TEXT,
+      checkin DATE,
+      checkout DATE,
+      nights INTEGER DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS public.voucher_transports (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      voucher_id UUID NOT NULL REFERENCES public.detailed_vouchers(id) ON DELETE CASCADE,
+      sort_order INTEGER DEFAULT 0,
+      travel_date DATE,
+      transporter TEXT,
+      type TEXT,
+      description TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS public.voucher_flights (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      voucher_id UUID NOT NULL REFERENCES public.detailed_vouchers(id) ON DELETE CASCADE,
+      sort_order INTEGER DEFAULT 0,
+      direction TEXT NOT NULL DEFAULT 'departure',
+      flight_no TEXT,
+      sector TEXT,
+      dep_datetime TEXT,
+      arr_datetime TEXT
+    );
+
+    ALTER TABLE public.detailed_vouchers DISABLE ROW LEVEL SECURITY;
+    ALTER TABLE public.voucher_mutamers DISABLE ROW LEVEL SECURITY;
+    ALTER TABLE public.voucher_accommodations DISABLE ROW LEVEL SECURITY;
+    ALTER TABLE public.voucher_transports DISABLE ROW LEVEL SECURITY;
+    ALTER TABLE public.voucher_flights DISABLE ROW LEVEL SECURITY;
+
+    GRANT ALL ON public.detailed_vouchers TO anon, authenticated, service_role;
+    GRANT ALL ON public.voucher_mutamers TO anon, authenticated, service_role;
+    GRANT ALL ON public.voucher_accommodations TO anon, authenticated, service_role;
+    GRANT ALL ON public.voucher_transports TO anon, authenticated, service_role;
+    GRANT ALL ON public.voucher_flights TO anon, authenticated, service_role;
+
+    -- 13. CRITICAL: FORCE SCHEMA CACHE RELOAD
+    -- TIMESTAMP: 2026-11-29 06:30:00
     NOTIFY pgrst, 'reload schema';

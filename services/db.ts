@@ -292,6 +292,9 @@ export const invalidateDbCache = (target?: 'accounts' | 'vouchers' | 'config' | 
         .limit(1)
         .maybeSingle());
 
+      const localDvConfigRaw = typeof window !== 'undefined' ? localStorage.getItem('tlp_detailed_voucher_config') : null;
+      const localDvConfig = localDvConfigRaw ? JSON.parse(localDvConfigRaw) : {};
+
       if (error || !data) {
         return {
           companyName: "TRAVELLDGER",
@@ -306,12 +309,14 @@ export const invalidateDbCache = (target?: 'accounts' | 'vouchers' | 'config' | 
           accountNameCase: 'Sentence Case',
           banks: [],
           hotelPoliciesShow: true,
-          hotelPoliciesText: "The usual check-in time is 2:00/4:00 PM hours however this might vary from hotel to hotel and with different destinations.\n\nRooms may not be available for early check-in, unless especially required in advance. However, luggage may be deposited at the hotel reception and collected once the room is allotted.\n\nNote that reservation may be canceled automatically after 18:00 hours if hotel is not informed about the approximate time of late arrivals.\n\nThe usual checkout time is at 12:00 hours however this might vary from hotel to hotel and with different destinations. Any late checkout may involve additional charges. Please check with the hotel reception in advance.\n\nFor any specific queries related to a particular hotel, kindly reach out to local support team for further assistance"
+          hotelPoliciesText: "The usual check-in time is 2:00/4:00 PM hours however this might vary from hotel to hotel and with different destinations.\n\nRooms may not be available for early check-in, unless especially required in advance. However, luggage may be deposited at the hotel reception and collected once the room is allotted.\n\nNote that reservation may be canceled automatically after 18:00 hours if hotel is not informed about the approximate time of late arrivals.\n\nThe usual checkout time is at 12:00 hours however this might vary from hotel to hotel and with different destinations. Any late checkout may involve additional charges. Please check with the hotel reception in advance.\n\nFor any specific queries related to a particular hotel, kindly reach out to local support team for further assistance",
+          detailedVoucherPrefix: localDvConfig.detailedVoucherPrefix || 'UB-',
+          detailedVoucherUrduTerms: Array.isArray(localDvConfig.detailedVoucherUrduTerms) ? localDvConfig.detailedVoucherUrduTerms : undefined
         };
       }
 
       const d = data as any;
-      const result = {
+      const result: AppConfig & { fontSize?: number } = {
         companyName: d.company_name,
         appSubtitle: d.app_subtitle,
         companyAddress: d.company_address,
@@ -331,11 +336,17 @@ export const invalidateDbCache = (target?: 'accounts' | 'vouchers' | 'config' | 
         autoRefreshEnabled: d.auto_refresh_enabled || false,
         autoRefreshIntervalMinutes: d.auto_refresh_interval_minutes || 5,
         hotelPoliciesShow: d.hotel_policies_show !== false,
-        hotelPoliciesText: d.hotel_policies_text || "The usual check-in time is 2:00/4:00 PM hours however this might vary from hotel to hotel and with different destinations.\n\nRooms may not be available for early check-in, unless especially required in advance. However, luggage may be deposited at the hotel reception and collected once the room is allotted.\n\nNote that reservation may be canceled automatically after 18:00 hours if hotel is not informed about the approximate time of late arrivals.\n\nThe usual checkout time is at 12:00 hours however this might vary from hotel to hotel and with different destinations. Any late checkout may involve additional charges. Please check with the hotel reception in advance.\n\nFor any specific queries related to a particular hotel, kindly reach out to local support team for further assistance"
+        hotelPoliciesText: d.hotel_policies_text || "The usual check-in time is 2:00/4:00 PM hours however this might vary from hotel to hotel and with different destinations.\n\nRooms may not be available for early check-in, unless especially required in advance. However, luggage may be deposited at the hotel reception and collected once the room is allotted.\n\nNote that reservation may be canceled automatically after 18:00 hours if hotel is not informed about the approximate time of late arrivals.\n\nThe usual checkout time is at 12:00 hours however this might vary from hotel to hotel and with different destinations. Any late checkout may involve additional charges. Please check with the hotel reception in advance.\n\nFor any specific queries related to a particular hotel, kindly reach out to local support team for further assistance",
+        detailedVoucherPrefix: d.detailed_voucher_prefix || localDvConfig.detailedVoucherPrefix || 'UB-',
+        detailedVoucherUrduTerms: Array.isArray(d.detailed_voucher_urdu_terms) && d.detailed_voucher_urdu_terms.length > 0
+          ? d.detailed_voucher_urdu_terms
+          : (Array.isArray(localDvConfig.detailedVoucherUrduTerms) ? localDvConfig.detailedVoucherUrduTerms : undefined)
       };
       configCache = { data: result, timestamp: Date.now() };
       return result;
     } catch (err) {
+      const localDvConfigRaw = typeof window !== 'undefined' ? localStorage.getItem('tlp_detailed_voucher_config') : null;
+      const localDvConfig = localDvConfigRaw ? JSON.parse(localDvConfigRaw) : {};
       return {
         companyName: "Hashmi Travel Solutions",
         appSubtitle: "Travel Solutions by Shuja Anwar",
@@ -355,13 +366,29 @@ export const invalidateDbCache = (target?: 'accounts' | 'vouchers' | 'config' | 
         autoRefreshEnabled: false,
         autoRefreshIntervalMinutes: 5,
         hotelPoliciesShow: true,
-        hotelPoliciesText: "The usual check-in time is 2:00/4:00 PM hours however this might vary from hotel to hotel and with different destinations.\n\nRooms may not be available for early check-in, unless especially required in advance. However, luggage may be deposited at the hotel reception and collected once the room is allotted.\n\nNote that reservation may be canceled automatically after 18:00 hours if hotel is not informed about the approximate time of late arrivals.\n\nThe usual checkout time is at 12:00 hours however this might vary from hotel to hotel and with different destinations. Any late checkout may involve additional charges. Please check with the hotel reception in advance.\n\nFor any specific queries related to a particular hotel, kindly reach out to local support team for further assistance"
+        hotelPoliciesText: "The usual check-in time is 2:00/4:00 PM hours however this might vary from hotel to hotel and with different destinations.\n\nRooms may not be available for early check-in, unless especially required in advance. However, luggage may be deposited at the hotel reception and collected once the room is allotted.\n\nNote that reservation may be canceled automatically after 18:00 hours if hotel is not informed about the approximate time of late arrivals.\n\nThe usual checkout time is at 12:00 hours however this might vary from hotel to hotel and with different destinations. Any late checkout may involve additional charges. Please check with the hotel reception in advance.\n\nFor any specific queries related to a particular hotel, kindly reach out to local support team for further assistance",
+        detailedVoucherPrefix: localDvConfig.detailedVoucherPrefix || 'UB-',
+        detailedVoucherUrduTerms: Array.isArray(localDvConfig.detailedVoucherUrduTerms) ? localDvConfig.detailedVoucherUrduTerms : undefined
       };
     }
   };
 
   export const saveConfig = async (config: AppConfig & { fontSize?: number }) => {
     invalidateDbCache('config');
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(
+          'tlp_detailed_voucher_config',
+          JSON.stringify({
+            detailedVoucherPrefix: config.detailedVoucherPrefix || 'UB-',
+            detailedVoucherUrduTerms: config.detailedVoucherUrduTerms,
+          })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+
     const payload: any = {
       id: '00000000-0000-0000-0000-000000000001',
       company_name: config.companyName,
@@ -383,7 +410,9 @@ export const invalidateDbCache = (target?: 'accounts' | 'vouchers' | 'config' | 
       auto_refresh_enabled: config.autoRefreshEnabled,
       auto_refresh_interval_minutes: config.autoRefreshIntervalMinutes,
       hotel_policies_show: config.hotelPoliciesShow !== false,
-      hotel_policies_text: config.hotelPoliciesText
+      hotel_policies_text: config.hotelPoliciesText,
+      detailed_voucher_prefix: config.detailedVoucherPrefix || 'UB-',
+      detailed_voucher_urdu_terms: config.detailedVoucherUrduTerms || []
     };
 
     const { error } = await retryFetch(() => supabase
@@ -392,7 +421,20 @@ export const invalidateDbCache = (target?: 'accounts' | 'vouchers' | 'config' | 
     
     if (error) {
       console.warn("Config save failed, attempting fallback (Database schema might be outdated)...", error);
-      const fallbackPayload = { ...payload };
+      // First retry without detailed_voucher_* columns in case only those two weren't migrated yet
+      const midPayload = { ...payload };
+      delete midPayload.detailed_voucher_prefix;
+      delete midPayload.detailed_voucher_urdu_terms;
+
+      const { error: midError } = await supabase
+        .from('app_config')
+        .upsert(midPayload);
+
+      if (!midError) {
+        return;
+      }
+
+      const fallbackPayload = { ...midPayload };
       delete fallbackPayload.account_name_case;
       delete fallbackPayload.banks;
       delete fallbackPayload.font_size;

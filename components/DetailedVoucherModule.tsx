@@ -1,0 +1,801 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Account,
+  AccountType,
+  AppConfig,
+  DetailedVoucher,
+  DetailedVoucherStatus,
+} from '../types';
+import { getAccounts } from '../services/db';
+import { DetailedVoucherService } from '../services/DetailedVoucherService';
+import DetailedVoucherForm from './DetailedVoucherForm';
+import DetailedVoucherDocument from './DetailedVoucherDocument';
+import DetailedVoucherVerification from './DetailedVoucherVerification';
+import {
+  computePaxSummary,
+  computeTotalNights,
+  DETAILED_VOUCHER_SQL_SCHEMA,
+  formatSlashVoucherDate,
+} from '../utils/detailedVoucherDefaults';
+import { downloadPdfBlob, generateA4PdfFromElement } from '../utils/voucherPdf';
+import { getDetailedVoucherVerificationUrl } from '../utils/voucherQrHelper';
+
+interface DetailedVoucherModuleProps {
+  config: AppConfig;
+  refreshKey?: number;
+}
+
+const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
+  config,
+  refreshKey,
+}) => {
+  const [vouchers, setVouchers] = useState<DetailedVoucher[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [usingLocalFallback, setUsingLocalFallback] = useState<boolean>(false);
+
+  const [viewMode, setViewMode] = useState<'LIST' | 'FORM'>('LIST');
+  const [editingVoucher, setEditingVoucher] = useState<DetailedVoucher | null>(
+    null
+  );
+  const [isDuplicating, setIsDuplicating] = useState<boolean>(false);
+  const [inspectingVoucher, setInspectingVoucher] =
+    useState<DetailedVoucher | null>(null);
+  const [verifyingVoucher, setVerifyingVoucher] =
+    useState<DetailedVoucher | null>(null);
+  const [showAuditModal, setShowAuditModal] = useState<DetailedVoucher | null>(
+    null
+  );
+
+  // Filters
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterCustomerId, setFilterCustomerId] = useState('');
+  const [filterVendorId, setFilterVendorId] = useState('');
+  const [filterStatus, setFilterStatus] = useState<string>('');
+  const [filterDateFrom, setFilterDateFrom] = useState('');
+  const [filterDateTo, setFilterDateTo] = useState('');
+
+  // PDF / Share States
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
+  const [toastMsg, setToastMsg] = useState('');
+
+  const documentRef = useRef<HTMLDivElement>(null);
+  const previewContainerRef = useRef<HTMLDivElement>(null);
+  const [previewScale, setPreviewScale] = useState(1);
+
+  const customers = useMemo(
+    () => accounts.filter((a) => a.type === AccountType.CUSTOMER),
+    [accounts]
+  );
+  const vendors = useMemo(
+    () => accounts.filter((a) => a.type === AccountType.VENDOR),
+    [accounts]
+  );
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(''), 3500);
+  };
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [accs, list] = await Promise.all([
+        getAccounts(),
+        DetailedVoucherService.getAll(),
+      ]);
+      setAccounts(accs);
+      setVouchers(list);
+      setUsingLocalFallback(DetailedVoucherService.isUsingLocalFallback());
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData, refreshKey]);
+
+  useEffect(() => {
+    if (!inspectingVoucher) {
+      setPreviewScale(1);
+      return;
+    }
+    const updateScale = () => {
+      const hostWidth =
+        previewContainerRef.current?.clientWidth || window.innerWidth - 32;
+      setPreviewScale(hostWidth > 0 && hostWidth < 794 ? hostWidth / 794 : 1);
+    };
+    const raf = requestAnimationFrame(updateScale);
+    window.addEventListener('resize', updateScale);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', updateScale);
+    };
+  }, [inspectingVoucher]);
+
+  const filteredVouchers = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return vouchers.filter((v) => {
+      if (filterCustomerId && v.customerId !== filterCustomerId) return false;
+      if (filterVendorId && v.vendorId !== filterVendorId) return false;
+      if (filterStatus && v.status !== filterStatus) return false;
+      if (filterDateFrom && v.voucherDate < filterDateFrom) return false;
+      if (filterDateTo && v.voucherDate > filterDateTo) return false;
+
+      if (!q) return true;
+      const custName =
+        accounts.find((a) => a.id === v.customerId)?.name?.toLowerCase() || '';
+      const vendName =
+        accounts.find((a) => a.id === v.vendorId)?.name?.toLowerCase() || '';
+      const mutamerMatch = (v.mutamers || []).some(
+        (m) =>
+          m.mutamerName.toLowerCase().includes(q) ||
+          m.passportNo.toLowerCase().includes(q) ||
+          m.pnr.toLowerCase().includes(q)
+      );
+      const hotelMatch = (v.accommodations || []).some((a) =>
+        a.hotelName.toLowerCase().includes(q)
+      );
+      return (
+        v.voucherNo.toLowerCase().includes(q) ||
+        (v.manualNo || '').toLowerCase().includes(q) ||
+        v.familyHead.toLowerCase().includes(q) ||
+        v.packageCode.toLowerCase().includes(q) ||
+        custName.includes(q) ||
+        vendName.includes(q) ||
+        mutamerMatch ||
+        hotelMatch
+      );
+    });
+  }, [
+    vouchers,
+    accounts,
+    searchTerm,
+    filterCustomerId,
+    filterVendorId,
+    filterStatus,
+    filterDateFrom,
+    filterDateTo,
+  ]);
+
+  const stats = useMemo(() => {
+    const approvedCount = vouchers.filter((v) => v.status === 'Approved').length;
+    const pendingCount = vouchers.filter(
+      (v) => v.status === 'Pending' || v.status === 'Draft'
+    ).length;
+    const totalPax = vouchers.reduce(
+      (sum, v) => sum + (v.mutamers?.length || 0),
+      0
+    );
+    const totalNights = vouchers.reduce(
+      (sum, v) => sum + computeTotalNights(v.accommodations || []),
+      0
+    );
+    return {
+      total: vouchers.length,
+      approvedCount,
+      pendingCount,
+      totalPax,
+      totalNights,
+    };
+  }, [vouchers]);
+
+  const handleDownloadPDF = async () => {
+    if (!documentRef.current || !inspectingVoucher) return;
+    setIsDownloading(true);
+    try {
+      const safeName = `${inspectingVoucher.voucherNo}-${inspectingVoucher.familyHead || 'Voucher'}`
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .slice(0, 60);
+      const { blob, fileName } = await generateA4PdfFromElement(
+        documentRef.current,
+        `${safeName}.pdf`,
+        { preserveMinHeight: true }
+      );
+      downloadPdfBlob(blob, fileName);
+      showToast('PDF downloaded successfully.');
+    } catch (err: any) {
+      showToast(err?.message || 'PDF export failed.');
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
+  const handleWhatsAppShare = async () => {
+    if (!inspectingVoucher) return;
+    setIsSharing(true);
+    try {
+      const verifyUrl = getDetailedVoucherVerificationUrl(
+        inspectingVoucher,
+        config
+      );
+      const totalNights = computeTotalNights(inspectingVoucher.accommodations);
+      const text = [
+        `*${inspectingVoucher.brandName || config.companyName}*`,
+        `Voucher No: *${inspectingVoucher.voucherNo}* (${inspectingVoucher.status})`,
+        `Family Head: ${inspectingVoucher.familyHead}`,
+        `Date: ${formatSlashVoucherDate(inspectingVoucher.voucherDate)} | Nights: ${totalNights}`,
+        `Verify Online: ${verifyUrl}`,
+      ].join('\n');
+
+      if (documentRef.current && navigator.share) {
+        try {
+          const { blob, fileName } = await generateA4PdfFromElement(
+            documentRef.current,
+            `${inspectingVoucher.voucherNo}.pdf`,
+            { preserveMinHeight: true }
+          );
+          const file = new File([blob], fileName, { type: 'application/pdf' });
+          if (
+            navigator.canShare &&
+            navigator.canShare({ files: [file] })
+          ) {
+            await navigator.share({
+              title: `Voucher ${inspectingVoucher.voucherNo}`,
+              text,
+              files: [file],
+            });
+            setIsSharing(false);
+            return;
+          }
+        } catch {
+          // Fall through to WhatsApp link
+        }
+      }
+
+      const rawPhone = (inspectingVoucher.whatsapp || '').replace(/\D/g, '');
+      const waLink = rawPhone
+        ? `https://wa.me/${rawPhone}?text=${encodeURIComponent(text)}`
+        : `https://wa.me/?text=${encodeURIComponent(text)}`;
+      window.open(waLink, '_blank', 'noopener,noreferrer');
+    } finally {
+      setIsSharing(false);
+    }
+  };
+
+  const handleEmailSend = () => {
+    if (!inspectingVoucher) return;
+    const verifyUrl = getDetailedVoucherVerificationUrl(
+      inspectingVoucher,
+      config
+    );
+    const subject = `${inspectingVoucher.brandName || config.companyName} - Voucher ${inspectingVoucher.voucherNo} (${inspectingVoucher.familyHead})`;
+    const body = [
+      `Assalam-o-Alaikum,`,
+      ``,
+      `Please find your travel voucher details below:`,
+      `Voucher No: ${inspectingVoucher.voucherNo}`,
+      `Family Head: ${inspectingVoucher.familyHead}`,
+      `Package: ${inspectingVoucher.packageName} ${inspectingVoucher.packageCode}`,
+      `Status: ${inspectingVoucher.status}`,
+      `Total Nights: ${computeTotalNights(inspectingVoucher.accommodations)}`,
+      ``,
+      `Digital Verification Link:`,
+      verifyUrl,
+      ``,
+      `Regards,`,
+      `${inspectingVoucher.brandName || config.companyName}`,
+    ].join('\n');
+
+    window.location.href = `mailto:?subject=${encodeURIComponent(
+      subject
+    )}&body=${encodeURIComponent(body)}`;
+  };
+
+  const handleDelete = async (voucher: DetailedVoucher) => {
+    const confirmMsg =
+      voucher.status === 'Approved'
+        ? `WARNING: "${voucher.voucherNo}" is APPROVED. Are you sure you want to permanently delete this voucher?`
+        : `Delete Detailed Voucher "${voucher.voucherNo}"?`;
+    if (!window.confirm(confirmMsg)) return;
+
+    await DetailedVoucherService.delete(voucher.id);
+    await loadData();
+    showToast(`Voucher ${voucher.voucherNo} deleted.`);
+  };
+
+  const getStatusBadge = (st: DetailedVoucherStatus) => {
+    const map: Record<DetailedVoucherStatus, string> = {
+      Approved:
+        'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800',
+      Cancelled:
+        'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800',
+      Pending:
+        'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800',
+      Draft:
+        'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+    };
+    return (
+      <span
+        className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[10px] font-extrabold uppercase border ${map[st]}`}
+      >
+        {st}
+      </span>
+    );
+  };
+
+  if (viewMode === 'FORM') {
+    return (
+      <DetailedVoucherForm
+        config={config}
+        accounts={accounts}
+        initialVoucher={editingVoucher}
+        isDuplicate={isDuplicating}
+        onSaveSuccess={async (saved) => {
+          setViewMode('LIST');
+          setEditingVoucher(null);
+          setIsDuplicating(false);
+          await loadData();
+          setInspectingVoucher(saved);
+          showToast(`Voucher ${saved.voucherNo} saved.`);
+        }}
+        onCancel={() => {
+          setViewMode('LIST');
+          setEditingVoucher(null);
+          setIsDuplicating(false);
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      {toastMsg && (
+        <div className="fixed bottom-6 right-6 z-[200] bg-slate-900 text-white px-5 py-3 rounded-xl shadow-xl text-xs font-bold">
+          {toastMsg}
+        </div>
+      )}
+
+      {/* Supabase SQL migration notice when running on local fallback */}
+      {usingLocalFallback && (
+        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+          <div className="text-xs text-amber-900 dark:text-amber-200">
+            <strong className="uppercase tracking-wide">
+              Cloud Database Sync Pending:
+            </strong>{' '}
+            Detailed Vouchers are currently saved in browser storage. Run the
+            new Detailed Voucher SQL in Supabase (or Control Panel Diagnostics)
+            to sync across all devices.
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard.writeText(DETAILED_VOUCHER_SQL_SCHEMA);
+              showToast('Detailed Voucher SQL copied to clipboard!');
+            }}
+            className="shrink-0 px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 transition-colors"
+          >
+            Copy SQL Schema
+          </button>
+        </div>
+      )}
+
+      {/* Header + Create Button */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
+        <div>
+          <h2 className="text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+            Detailed Accommodation Vouchers
+          </h2>
+          <p className="text-xs text-slate-500">
+            Standalone Mutamer, Hotel, Transport, Flight & Urdu Terms Voucher Manager
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setEditingVoucher(null);
+            setIsDuplicating(false);
+            setViewMode('FORM');
+          }}
+          className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold uppercase tracking-wider shadow-lg shadow-blue-500/20 transition-all"
+        >
+          + New Detailed Voucher
+        </button>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 no-print">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Total Vouchers
+          </span>
+          <p className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-1">
+            {stats.total}
+          </p>
+        </div>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Approved
+          </span>
+          <p className="text-2xl font-extrabold text-emerald-600 tabular-nums mt-1">
+            {stats.approvedCount}
+          </p>
+        </div>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Total Mutamers
+          </span>
+          <p className="text-2xl font-extrabold text-blue-600 tabular-nums mt-1">
+            {stats.totalPax}
+          </p>
+        </div>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Total Hotel Nights
+          </span>
+          <p className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-1">
+            {stats.totalNights}
+          </p>
+        </div>
+      </div>
+
+      {/* Search & Filters */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 no-print">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+          <div className="md:col-span-4">
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search voucher #, family head, passport, hotel, PNR..."
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <select
+              value={filterCustomerId}
+              onChange={(e) => setFilterCustomerId(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none"
+            >
+              <option value="">All Customers</option>
+              {customers.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="md:col-span-2">
+            <select
+              value={filterVendorId}
+              onChange={(e) => setFilterVendorId(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none"
+            >
+              <option value="">All Vendors</option>
+              {vendors.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="md:col-span-2">
+            <select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none"
+            >
+              <option value="">All Statuses</option>
+              <option value="Draft">Draft</option>
+              <option value="Pending">Pending</option>
+              <option value="Approved">Approved</option>
+              <option value="Cancelled">Cancelled</option>
+            </select>
+          </div>
+          <div className="md:col-span-2 flex gap-1.5">
+            <input
+              type="date"
+              value={filterDateFrom}
+              onChange={(e) => setFilterDateFrom(e.target.value)}
+              title="From Date"
+              className="w-1/2 px-2 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold outline-none"
+            />
+            <input
+              type="date"
+              value={filterDateTo}
+              onChange={(e) => setFilterDateTo(e.target.value)}
+              title="To Date"
+              className="w-1/2 px-2 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold outline-none"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Voucher List */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm no-print">
+        {loading ? (
+          <div className="py-16 text-center text-xs font-bold text-slate-400">
+            Loading detailed vouchers...
+          </div>
+        ) : filteredVouchers.length === 0 ? (
+          <div className="py-16 text-center space-y-3">
+            <p className="text-sm font-bold text-slate-500">
+              No detailed vouchers found.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingVoucher(null);
+                setIsDuplicating(false);
+                setViewMode('FORM');
+              }}
+              className="px-5 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 transition-colors"
+            >
+              Create First Detailed Voucher
+            </button>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-[10px] uppercase font-extrabold text-slate-500">
+                  <th className="py-3.5 px-4">Voucher # / Date</th>
+                  <th className="py-3.5 px-4">Family Head & Package</th>
+                  <th className="py-3.5 px-4">Customer / Vendor</th>
+                  <th className="py-3.5 px-4">PAX & Nights</th>
+                  <th className="py-3.5 px-4">Status</th>
+                  <th className="py-3.5 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredVouchers.map((v) => {
+                  const cust = accounts.find((a) => a.id === v.customerId);
+                  const vend = accounts.find((a) => a.id === v.vendorId);
+                  const pax = computePaxSummary(v.mutamers || []);
+                  const nights = computeTotalNights(v.accommodations || []);
+                  return (
+                    <tr
+                      key={v.id}
+                      className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors"
+                    >
+                      <td className="py-3.5 px-4">
+                        <div className="font-extrabold text-slate-900 dark:text-white tabular-nums">
+                          {v.voucherNo}
+                        </div>
+                        <div className="text-[11px] text-slate-400 tabular-nums">
+                          {formatSlashVoucherDate(v.voucherDate)}
+                          {v.manualNo ? ` • Manual: ${v.manualNo}` : ''}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-bold text-slate-900 dark:text-white">
+                          {v.familyHead || '-'}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {v.typeLabel}
+                          {v.packageCode ? ` • ${v.packageCode}` : ''}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200">
+                          C: {cust?.name || 'N/A'}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          V: {vend?.name || 'N/A'}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 tabular-nums">
+                        <div className="font-bold text-slate-800 dark:text-slate-200">
+                          {pax.total} PAX ({nights} Nights)
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {(v.accommodations || [])
+                            .map((a) => a.hotelName)
+                            .filter(Boolean)
+                            .join(', ') || '-'}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4">{getStatusBadge(v.status)}</td>
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setInspectingVoucher(v)}
+                            className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-bold hover:bg-blue-100"
+                            title="View & Print/PDF"
+                          >
+                            View
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingVoucher(v);
+                              setIsDuplicating(false);
+                              setViewMode('FORM');
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold hover:bg-slate-200"
+                            title="Edit Voucher"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingVoucher(v);
+                              setIsDuplicating(true);
+                              setViewMode('FORM');
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-bold hover:bg-indigo-100"
+                            title="Duplicate Voucher"
+                          >
+                            Duplicate
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowAuditModal(v)}
+                            className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 font-bold hover:bg-slate-200"
+                            title="Audit History"
+                          >
+                            Log
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(v)}
+                            className="px-2 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 font-bold hover:bg-rose-100"
+                            title="Delete Voucher"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* A4 DOCUMENT INSPECTOR MODAL */}
+      {inspectingVoucher && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/90 backdrop-blur-md md:p-4 overflow-hidden print:p-0 print:bg-white print:block">
+          <div className="bg-white dark:bg-slate-900 w-full md:max-w-5xl h-full md:h-auto md:max-h-[94vh] md:rounded-3xl shadow-2xl flex flex-col print:shadow-none print:rounded-none">
+            <div className="no-print p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/60">
+              <div className="flex items-center gap-2">
+                <span className="font-extrabold text-sm text-slate-900 dark:text-white">
+                  {inspectingVoucher.voucherNo}
+                </span>
+                {getStatusBadge(inspectingVoucher.status)}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVerifyingVoucher(inspectingVoucher)}
+                  className="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700"
+                >
+                  QR Link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700"
+                >
+                  Print
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadPDF}
+                  disabled={isDownloading}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold disabled:opacity-50"
+                >
+                  {isDownloading ? 'Generating...' : 'PDF'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleWhatsAppShare}
+                  disabled={isSharing}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  WhatsApp
+                </button>
+                <button
+                  type="button"
+                  onClick={handleEmailSend}
+                  className="px-3.5 py-2 rounded-xl bg-slate-700 text-white text-xs font-bold hover:bg-slate-800"
+                >
+                  Email
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInspectingVoucher(null)}
+                  className="px-3 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto print:overflow-visible py-6 px-3 sm:px-6 bg-slate-100 dark:bg-slate-950/40 print:bg-white print:p-0">
+              <div ref={previewContainerRef} className="max-w-[794px] mx-auto">
+                <div
+                  className="print:transform-none print:w-auto"
+                  style={
+                    previewScale < 1
+                      ? {
+                          width: '794px',
+                          transform: `scale(${previewScale})`,
+                          transformOrigin: 'top left',
+                        }
+                      : undefined
+                  }
+                >
+                  <DetailedVoucherDocument
+                    voucher={inspectingVoucher}
+                    config={config}
+                    customerAccount={accounts.find(
+                      (a) => a.id === inspectingVoucher.customerId
+                    )}
+                    vendorAccount={accounts.find(
+                      (a) => a.id === inspectingVoucher.vendorId
+                    )}
+                    documentRef={documentRef}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* QR Verification Modal */}
+      {verifyingVoucher && (
+        <DetailedVoucherVerification
+          voucherObj={verifyingVoucher}
+          config={config}
+          accounts={accounts}
+          onClose={() => setVerifyingVoucher(null)}
+        />
+      )}
+
+      {/* Audit Log Modal */}
+      {showAuditModal && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/80 p-4">
+          <div className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                Audit History — {showAuditModal.voucherNo}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAuditModal(null)}
+                className="text-xs font-bold text-slate-500 hover:text-slate-800"
+              >
+                Close
+              </button>
+            </div>
+            <div className="max-h-72 overflow-y-auto space-y-2.5">
+              {(showAuditModal.auditLog || []).length === 0 ? (
+                <p className="text-xs text-slate-400">No audit history logged yet.</p>
+              ) : (
+                [...showAuditModal.auditLog].reverse().map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+                  >
+                    <div className="flex justify-between font-bold text-slate-800 dark:text-slate-200">
+                      <span>{entry.action}</span>
+                      <span className="text-[11px] text-slate-400">
+                        {new Date(entry.timestamp).toLocaleString()}
+                      </span>
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-300 mt-1">
+                      {entry.summary}
+                    </p>
+                    <p className="text-[10px] text-slate-400 mt-1">
+                      By: {entry.user}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default DetailedVoucherModule;

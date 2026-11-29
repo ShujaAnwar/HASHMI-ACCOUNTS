@@ -99,6 +99,88 @@ export interface AppConfig {
   showVoucherQRCode?: boolean;
   voucherQRCodeSize?: number;
   publicWebUrl?: string;
+  detailedVoucherPrefix?: string;
+  detailedVoucherUrduTerms?: string[];
+}
+
+export type DetailedVoucherStatus = 'Draft' | 'Pending' | 'Approved' | 'Cancelled';
+
+export interface DetailedVoucherMutamer {
+  id: string;
+  passportNo: string;
+  mutamerName: string;
+  gender: 'M' | 'F';
+  paxType: 'Adult' | 'Child' | 'Infant';
+  bed: 'Yes' | 'No';
+  mofaNo: string;
+  grpNo: string;
+  visaNo: string;
+  pnr: string;
+}
+
+export interface DetailedVoucherAccommodation {
+  id: string;
+  city: string;
+  hotelName: string;
+  orSimilar: boolean;
+  view: string;
+  meal: string;
+  confirmationNo: string;
+  roomType: string;
+  checkin: string;
+  checkout: string;
+  nights: number;
+}
+
+export interface DetailedVoucherTransport {
+  id: string;
+  travelDate: string;
+  transporter: string;
+  transportType: string;
+  description: string;
+}
+
+export interface DetailedVoucherFlight {
+  id: string;
+  direction: 'departure' | 'arrival';
+  flightNo: string;
+  sector: string;
+  depDatetime: string;
+  arrDatetime: string;
+}
+
+export interface DetailedVoucherAuditEntry {
+  id: string;
+  timestamp: string;
+  action: 'CREATE' | 'UPDATE' | 'STATUS_CHANGE' | 'DUPLICATE';
+  user: string;
+  summary: string;
+}
+
+export interface DetailedVoucher {
+  id: string;
+  voucherNo: string;
+  manualNo?: string;
+  voucherDate: string;
+  customerId: string;
+  vendorId: string;
+  brandName: string;
+  typeLabel: string;
+  packageName: string;
+  packageCode: string;
+  whatsapp: string;
+  familyHead: string;
+  status: DetailedVoucherStatus;
+  specialInstructions: string;
+  termsList: string[];
+  mutamers: DetailedVoucherMutamer[];
+  accommodations: DetailedVoucherAccommodation[];
+  transports: DetailedVoucherTransport[];
+  flights: DetailedVoucherFlight[];
+  auditLog: DetailedVoucherAuditEntry[];
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface HajiMaster {
