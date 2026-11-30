@@ -1417,7 +1417,7 @@
                           const voucher = vouchers.find(v => v.id === entry.voucherId);
                           const displayVNum = voucher?.voucherNum || entry.voucherNum || '-';
                           const displayDescription = getNarrativeForLedger(entry, voucher);
-                          const displayType = voucher?.type || ((entry.description?.includes('Opening') || (entry as any).isOpening) ? 'OP' : '-');
+                          const displayType = voucher?.type || ((entry.description?.includes('Opening') || (entry as any).isOpening) ? 'OP' : (entry.description?.startsWith('[DV]') || entry.description?.startsWith('Margin | [DV]')) ? 'DV' : '-');
                           
                           const itemRoe = voucher?.roe || currentROE;
                           const isSar = voucher?.currency === Currency.SAR;

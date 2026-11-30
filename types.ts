@@ -136,6 +136,10 @@ export interface DetailedVoucherAccommodation {
   checkin: string;
   checkout: string;
   nights: number;
+  customerRate?: number;
+  vendorRate?: number;
+  roe?: number;
+  vendorId?: string;
 }
 
 export interface DetailedVoucherTransportSubSector {
@@ -160,6 +164,10 @@ export interface DetailedVoucherTransport {
   transportBooked?: boolean;
   confirmedVendorName?: string;
   description: string;
+  customerRate?: number;
+  vendorRate?: number;
+  roe?: number;
+  vendorId?: string;
 }
 
 export interface DetailedVoucherVisaApplicant {
@@ -184,6 +192,11 @@ export interface DetailedVoucherVisaDetails {
   defaultKsaArrivalTime: string;
   defaultCheckOutDate: string;
   defaultDurationOfStay: number;
+  quantity?: number;
+  customerRate?: number;
+  vendorRate?: number;
+  roe?: number;
+  vendorId?: string;
   applicants: DetailedVoucherVisaApplicant[];
 }
 
@@ -194,6 +207,11 @@ export interface DetailedVoucherTicketDetails {
   passengerName: string;
   passportNumber: string;
   notes: string;
+  quantity?: number;
+  customerRate?: number;
+  vendorRate?: number;
+  roe?: number;
+  vendorId?: string;
 }
 
 export interface DetailedVoucherFlight {
@@ -238,6 +256,12 @@ export interface DetailedVoucher {
   flights: DetailedVoucherFlight[];
   visaDetails?: DetailedVoucherVisaDetails;
   ticketDetails?: DetailedVoucherTicketDetails;
+  currency?: Currency;
+  roe?: number;
+  customerAmount?: number;
+  vendorAmount?: number;
+  incomeAccountId?: string;
+  showRatesOnDocument?: boolean;
   auditLog: DetailedVoucherAuditEntry[];
   createdBy?: string;
   createdAt?: string;

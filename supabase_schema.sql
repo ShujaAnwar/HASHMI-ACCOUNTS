@@ -220,6 +220,12 @@
       terms_json JSONB DEFAULT '[]',
       visa_details JSONB,
       ticket_details JSONB,
+      currency TEXT DEFAULT 'PKR',
+      roe NUMERIC DEFAULT 1,
+      customer_amount NUMERIC DEFAULT 0,
+      vendor_amount NUMERIC DEFAULT 0,
+      income_account_id UUID REFERENCES public.accounts(id),
+      show_rates_on_document BOOLEAN DEFAULT FALSE,
       audit_log JSONB DEFAULT '[]',
       created_by TEXT,
       created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -229,7 +235,13 @@
     ALTER TABLE public.detailed_vouchers
       ADD COLUMN IF NOT EXISTS booking_ref TEXT,
       ADD COLUMN IF NOT EXISTS visa_details JSONB,
-      ADD COLUMN IF NOT EXISTS ticket_details JSONB;
+      ADD COLUMN IF NOT EXISTS ticket_details JSONB,
+      ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'PKR',
+      ADD COLUMN IF NOT EXISTS roe NUMERIC DEFAULT 1,
+      ADD COLUMN IF NOT EXISTS customer_amount NUMERIC DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS vendor_amount NUMERIC DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS income_account_id UUID REFERENCES public.accounts(id),
+      ADD COLUMN IF NOT EXISTS show_rates_on_document BOOLEAN DEFAULT FALSE;
 
     CREATE TABLE IF NOT EXISTS public.voucher_mutamers (
       id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -265,7 +277,11 @@
       check_in_time_note TEXT DEFAULT '4:00 PM - 06:00 PM',
       checkin DATE,
       checkout DATE,
-      nights INTEGER DEFAULT 0
+      nights INTEGER DEFAULT 0,
+      customer_rate NUMERIC DEFAULT 0,
+      vendor_rate NUMERIC DEFAULT 0,
+      roe NUMERIC DEFAULT 1,
+      vendor_id UUID REFERENCES public.accounts(id)
     );
 
     ALTER TABLE public.voucher_accommodations
@@ -274,7 +290,11 @@
       ADD COLUMN IF NOT EXISTS num_rooms INTEGER DEFAULT 1,
       ADD COLUMN IF NOT EXISTS adults INTEGER DEFAULT 2,
       ADD COLUMN IF NOT EXISTS children INTEGER DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS check_in_time_note TEXT DEFAULT '4:00 PM - 06:00 PM';
+      ADD COLUMN IF NOT EXISTS check_in_time_note TEXT DEFAULT '4:00 PM - 06:00 PM',
+      ADD COLUMN IF NOT EXISTS customer_rate NUMERIC DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS vendor_rate NUMERIC DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS roe NUMERIC DEFAULT 1,
+      ADD COLUMN IF NOT EXISTS vendor_id UUID REFERENCES public.accounts(id);
 
     CREATE TABLE IF NOT EXISTS public.voucher_transports (
       id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -293,7 +313,11 @@
       driver_contact TEXT,
       transport_booked BOOLEAN DEFAULT FALSE,
       confirmed_vendor_name TEXT,
-      description TEXT
+      description TEXT,
+      customer_rate NUMERIC DEFAULT 0,
+      vendor_rate NUMERIC DEFAULT 0,
+      roe NUMERIC DEFAULT 1,
+      vendor_id UUID REFERENCES public.accounts(id)
     );
 
     ALTER TABLE public.voucher_transports
@@ -306,7 +330,11 @@
       ADD COLUMN IF NOT EXISTS driver_name TEXT,
       ADD COLUMN IF NOT EXISTS driver_contact TEXT,
       ADD COLUMN IF NOT EXISTS transport_booked BOOLEAN DEFAULT FALSE,
-      ADD COLUMN IF NOT EXISTS confirmed_vendor_name TEXT;
+      ADD COLUMN IF NOT EXISTS confirmed_vendor_name TEXT,
+      ADD COLUMN IF NOT EXISTS customer_rate NUMERIC DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS vendor_rate NUMERIC DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS roe NUMERIC DEFAULT 1,
+      ADD COLUMN IF NOT EXISTS vendor_id UUID REFERENCES public.accounts(id);
 
     CREATE TABLE IF NOT EXISTS public.voucher_flights (
       id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

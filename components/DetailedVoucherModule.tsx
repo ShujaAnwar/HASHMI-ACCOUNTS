@@ -14,6 +14,7 @@ import {
   computePaxSummary,
   computeTotalNights,
   DETAILED_VOUCHER_SQL_SCHEMA,
+  DETAILED_VOUCHER_TYPE_LABELS,
   formatSlashVoucherDate,
 } from '../utils/detailedVoucherDefaults';
 import { downloadPdfBlob, generateA4PdfFromElement } from '../utils/voucherPdf';
@@ -48,6 +49,7 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
+  const [filterTypeLabel, setFilterTypeLabel] = useState('');
   const [filterCustomerId, setFilterCustomerId] = useState('');
   const [filterVendorId, setFilterVendorId] = useState('');
   const [filterDateFrom, setFilterDateFrom] = useState('');
@@ -116,6 +118,12 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
   const filteredVouchers = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return vouchers.filter((v) => {
+      if (
+        filterTypeLabel &&
+        (v.typeLabel || '').toUpperCase() !== filterTypeLabel.toUpperCase()
+      ) {
+        return false;
+      }
       if (filterCustomerId && v.customerId !== filterCustomerId) return false;
       if (filterVendorId && v.vendorId !== filterVendorId) return false;
       if (filterDateFrom && v.voucherDate < filterDateFrom) return false;
@@ -164,6 +172,7 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
     vouchers,
     accounts,
     searchTerm,
+    filterTypeLabel,
     filterCustomerId,
     filterVendorId,
     filterDateFrom,
@@ -418,14 +427,28 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
       {/* Search & Filters */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 no-print">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-          <div className="md:col-span-5">
+          <div className="md:col-span-3">
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search voucher #, family head, passport, hotel, sector, driver, airline, PNR..."
+              placeholder="Search voucher #, family head, passport, hotel, sector, PNR..."
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none focus:ring-2 focus:ring-blue-500"
             />
+          </div>
+          <div className="md:col-span-2">
+            <select
+              value={filterTypeLabel}
+              onChange={(e) => setFilterTypeLabel(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none"
+            >
+              <option value="">All Package Types</option>
+              {DETAILED_VOUCHER_TYPE_LABELS.map((lbl) => (
+                <option key={lbl} value={lbl}>
+                  {lbl}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="md:col-span-2">
             <select
@@ -523,6 +546,9 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
                   const hasFlights =
                     (v.flights?.length || 0) > 0 ||
                     Boolean(v.ticketDetails?.pnrOrTicketNo);
+                  const mult = v.currency === 'SAR' ? Number(v.roe) || 1 : 1;
+                  const custPKR = Math.round((Number(v.customerAmount) || 0) * mult);
+                  const vendPKR = Math.round((Number(v.vendorAmount) || 0) * mult);
                   return (
                     <tr
                       key={v.id}
@@ -549,9 +575,19 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
                       <td className="py-3.5 px-4">
                         <div className="font-semibold text-slate-800 dark:text-slate-200">
                           C: {cust?.name || 'N/A'}
+                          {custPKR > 0 && (
+                            <span className="ml-1.5 text-[10px] font-extrabold text-emerald-600 tabular-nums">
+                              (Dr {custPKR.toLocaleString()})
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-slate-400">
                           V: {vend?.name || 'N/A'}
+                          {vendPKR > 0 && (
+                            <span className="ml-1.5 text-[10px] font-bold text-rose-500 tabular-nums">
+                              (Cr {vendPKR.toLocaleString()})
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="py-3.5 px-4 tabular-nums">

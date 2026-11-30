@@ -1,4 +1,5 @@
 import {
+  DetailedVoucher,
   DetailedVoucherAccommodation,
   DetailedVoucherMutamer,
 } from '../types';
@@ -17,12 +18,13 @@ export const DEFAULT_DETAILED_VOUCHER_URDU_TERMS: string[] = [
 ];
 
 export const DETAILED_VOUCHER_TYPE_LABELS: string[] = [
-  'ALL IN ONE TRAVEL VOUCHER',
   'ONLY ACCOMMODATION',
+  'FULL PACKAGE',
+  'PARTIAL PACKAGE',
+  'ALL IN ONE TRAVEL VOUCHER',
   'ACCOMMODATION + TRANSPORT',
   'UMRAH PACKAGE',
   'VISA + ACCOMMODATION',
-  'FULL PACKAGE',
 ];
 
 export const DETAILED_VOUCHER_CITIES: string[] = [
@@ -104,6 +106,7 @@ export const DETAILED_VOUCHER_TRANSPORTERS: string[] = [
 export const DETAILED_VOUCHER_TRANSPORT_VEHICLES: string[] = [
   'Car',
   'H1',
+  'Staria/H1',
   'Hiace',
   'Staria',
   'GMC',
@@ -188,14 +191,14 @@ export const DETAILED_VOUCHER_AIRLINES: string[] = [
 ];
 
 export const DETAILED_VOUCHER_FLIGHT_SECTORS: string[] = [
+  'KHI - JED',
+  'JED - KHI',
+  'KHI - MED',
+  'MED - KHI',
   'ISB-MED',
   'MED-ISB',
   'ISB-JED',
   'JED-ISB',
-  'KHI-JED',
-  'JED-KHI',
-  'KHI-MED',
-  'MED-KHI',
   'LHE-JED',
   'JED-LHE',
   'LHE-MED',
@@ -392,6 +395,125 @@ export const computeTotalNights = (accommodations: DetailedVoucherAccommodation[
   }, 0);
 };
 
+export interface DetailedVoucherServiceTotals {
+  hotelCustomer: number;
+  hotelVendor: number;
+  visaQty: number;
+  visaCustomer: number;
+  visaVendor: number;
+  transportCustomer: number;
+  transportVendor: number;
+  ticketQty: number;
+  ticketCustomer: number;
+  ticketVendor: number;
+  totalCustomer: number;
+  totalVendor: number;
+  hasAnyServiceRates: boolean;
+}
+
+export const computeDetailedVoucherServiceTotals = (
+  v: Pick<
+    DetailedVoucher,
+    'accommodations' | 'transports' | 'visaDetails' | 'ticketDetails'
+  > & { currency?: string; roe?: number }
+): DetailedVoucherServiceTotals => {
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const fallbackRoe =
+    v.currency === 'SAR' && Number(v.roe) > 0 ? Number(v.roe) : 1;
+  const resolveRoe = (segRoe?: number) =>
+    Number(segRoe) > 0 ? Number(segRoe) : fallbackRoe;
+
+  const hotelCustomer = round2(
+    (v.accommodations || []).reduce((sum, a) => {
+      const rate = Number(a.customerRate) || 0;
+      const rooms = Math.max(1, Number(a.numRooms) || 1);
+      const nights = Math.max(0, Number(a.nights) || 0);
+      return sum + rate * rooms * (nights > 0 ? nights : 1) * resolveRoe(a.roe);
+    }, 0)
+  );
+  const hotelVendor = round2(
+    (v.accommodations || []).reduce((sum, a) => {
+      const rate = Number(a.vendorRate ?? a.customerRate) || 0;
+      const rooms = Math.max(1, Number(a.numRooms) || 1);
+      const nights = Math.max(0, Number(a.nights) || 0);
+      return sum + rate * rooms * (nights > 0 ? nights : 1) * resolveRoe(a.roe);
+    }, 0)
+  );
+
+  const visaAppCount = (v.visaDetails?.applicants || []).filter(
+    (a) => a.paxName?.trim() || a.passportNumber?.trim()
+  ).length;
+  const visaQty =
+    Number(v.visaDetails?.quantity) > 0
+      ? Number(v.visaDetails?.quantity)
+      : visaAppCount > 0
+        ? visaAppCount
+        : (Number(v.visaDetails?.customerRate) || 0) > 0 ||
+            (Number(v.visaDetails?.vendorRate) || 0) > 0
+          ? 1
+          : 0;
+  const visaRoe = resolveRoe(v.visaDetails?.roe);
+  const visaCustomer = round2(
+    (Number(v.visaDetails?.customerRate) || 0) * visaQty * visaRoe
+  );
+  const visaVendor = round2(
+    (Number(v.visaDetails?.vendorRate ?? v.visaDetails?.customerRate) || 0) *
+      visaQty *
+      visaRoe
+  );
+
+  const transportCustomer = round2(
+    (v.transports || []).reduce((sum, t) => {
+      const rate = Number(t.customerRate) || 0;
+      const qty = Math.max(1, Number(t.numVehicles) || 1);
+      return sum + rate * qty * resolveRoe(t.roe);
+    }, 0)
+  );
+  const transportVendor = round2(
+    (v.transports || []).reduce((sum, t) => {
+      const rate = Number(t.vendorRate ?? t.customerRate) || 0;
+      const qty = Math.max(1, Number(t.numVehicles) || 1);
+      return sum + rate * qty * resolveRoe(t.roe);
+    }, 0)
+  );
+
+  const ticketCustRate = Number(v.ticketDetails?.customerRate) || 0;
+  const ticketVendRate =
+    Number(v.ticketDetails?.vendorRate ?? v.ticketDetails?.customerRate) || 0;
+  const ticketQty =
+    Number(v.ticketDetails?.quantity) > 0
+      ? Number(v.ticketDetails?.quantity)
+      : ticketCustRate > 0 || ticketVendRate > 0
+        ? 1
+        : 0;
+  const ticketRoe = resolveRoe(v.ticketDetails?.roe);
+  const ticketCustomer = round2(ticketCustRate * ticketQty * ticketRoe);
+  const ticketVendor = round2(ticketVendRate * ticketQty * ticketRoe);
+
+  const totalCustomer = round2(
+    hotelCustomer + visaCustomer + transportCustomer + ticketCustomer
+  );
+  const totalVendor = round2(
+    hotelVendor + visaVendor + transportVendor + ticketVendor
+  );
+
+  return {
+    hotelCustomer,
+    hotelVendor,
+    visaQty,
+    visaCustomer,
+    visaVendor,
+    transportCustomer,
+    transportVendor,
+    ticketQty,
+    ticketCustomer,
+    ticketVendor,
+    totalCustomer,
+    totalVendor,
+    hasAnyServiceRates: totalCustomer > 0 || totalVendor > 0,
+  };
+};
+
 export const formatShortVoucherDate = (dateStr?: string): string => {
   if (!dateStr) return '-';
   const clean = dateStr.split('T')[0];
@@ -446,6 +568,12 @@ CREATE TABLE IF NOT EXISTS public.detailed_vouchers (
   terms_json JSONB DEFAULT '[]',
   visa_details JSONB,
   ticket_details JSONB,
+  currency TEXT DEFAULT 'PKR',
+  roe NUMERIC DEFAULT 1,
+  customer_amount NUMERIC DEFAULT 0,
+  vendor_amount NUMERIC DEFAULT 0,
+  income_account_id UUID REFERENCES public.accounts(id),
+  show_rates_on_document BOOLEAN DEFAULT FALSE,
   audit_log JSONB DEFAULT '[]',
   created_by TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -455,7 +583,13 @@ CREATE TABLE IF NOT EXISTS public.detailed_vouchers (
 ALTER TABLE public.detailed_vouchers
   ADD COLUMN IF NOT EXISTS booking_ref TEXT,
   ADD COLUMN IF NOT EXISTS visa_details JSONB,
-  ADD COLUMN IF NOT EXISTS ticket_details JSONB;
+  ADD COLUMN IF NOT EXISTS ticket_details JSONB,
+  ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'PKR',
+  ADD COLUMN IF NOT EXISTS roe NUMERIC DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS customer_amount NUMERIC DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS vendor_amount NUMERIC DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS income_account_id UUID REFERENCES public.accounts(id),
+  ADD COLUMN IF NOT EXISTS show_rates_on_document BOOLEAN DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS public.voucher_mutamers (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -491,7 +625,11 @@ CREATE TABLE IF NOT EXISTS public.voucher_accommodations (
   check_in_time_note TEXT DEFAULT '4:00 PM - 06:00 PM',
   checkin DATE,
   checkout DATE,
-  nights INTEGER DEFAULT 0
+  nights INTEGER DEFAULT 0,
+  customer_rate NUMERIC DEFAULT 0,
+  vendor_rate NUMERIC DEFAULT 0,
+  roe NUMERIC DEFAULT 1,
+  vendor_id UUID REFERENCES public.accounts(id)
 );
 
 ALTER TABLE public.voucher_accommodations
@@ -500,7 +638,11 @@ ALTER TABLE public.voucher_accommodations
   ADD COLUMN IF NOT EXISTS num_rooms INTEGER DEFAULT 1,
   ADD COLUMN IF NOT EXISTS adults INTEGER DEFAULT 2,
   ADD COLUMN IF NOT EXISTS children INTEGER DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS check_in_time_note TEXT DEFAULT '4:00 PM - 06:00 PM';
+  ADD COLUMN IF NOT EXISTS check_in_time_note TEXT DEFAULT '4:00 PM - 06:00 PM',
+  ADD COLUMN IF NOT EXISTS customer_rate NUMERIC DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS vendor_rate NUMERIC DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS roe NUMERIC DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS vendor_id UUID REFERENCES public.accounts(id);
 
 CREATE TABLE IF NOT EXISTS public.voucher_transports (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -519,7 +661,11 @@ CREATE TABLE IF NOT EXISTS public.voucher_transports (
   driver_contact TEXT,
   transport_booked BOOLEAN DEFAULT FALSE,
   confirmed_vendor_name TEXT,
-  description TEXT
+  description TEXT,
+  customer_rate NUMERIC DEFAULT 0,
+  vendor_rate NUMERIC DEFAULT 0,
+  roe NUMERIC DEFAULT 1,
+  vendor_id UUID REFERENCES public.accounts(id)
 );
 
 ALTER TABLE public.voucher_transports
@@ -532,7 +678,11 @@ ALTER TABLE public.voucher_transports
   ADD COLUMN IF NOT EXISTS driver_name TEXT,
   ADD COLUMN IF NOT EXISTS driver_contact TEXT,
   ADD COLUMN IF NOT EXISTS transport_booked BOOLEAN DEFAULT FALSE,
-  ADD COLUMN IF NOT EXISTS confirmed_vendor_name TEXT;
+  ADD COLUMN IF NOT EXISTS confirmed_vendor_name TEXT,
+  ADD COLUMN IF NOT EXISTS customer_rate NUMERIC DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS vendor_rate NUMERIC DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS roe NUMERIC DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS vendor_id UUID REFERENCES public.accounts(id);
 
 CREATE TABLE IF NOT EXISTS public.voucher_flights (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

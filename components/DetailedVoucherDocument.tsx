@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Account, AppConfig, DetailedVoucher } from '../types';
 import {
+  computeDetailedVoucherServiceTotals,
   computePaxSummary,
   computeTotalNights,
   DEFAULT_DETAILED_VOUCHER_URDU_TERMS,
@@ -102,6 +103,16 @@ const DetailedVoucherDocument: React.FC<DetailedVoucherDocumentProps> = ({
         ticket.passengerName?.trim() ||
         ticket.notes?.trim())
   );
+
+  const serviceTotals = useMemo(
+    () => computeDetailedVoucherServiceTotals(voucher),
+    [voucher]
+  );
+  const currMult = voucher.currency === 'SAR' ? Number(voucher.roe) || 1 : 1;
+  const totalCustomerPKR =
+    Number(voucher.customerAmount) > 0
+      ? Math.round(Number(voucher.customerAmount) * currMult * 100) / 100
+      : serviceTotals.totalCustomer;
 
   return (
     <div
@@ -861,6 +872,54 @@ const DetailedVoucherDocument: React.FC<DetailedVoucherDocumentProps> = ({
           </div>
         </div>
       </div>
+
+      {/* OPTIONAL CUSTOMER RATE SUMMARY (ONLY IF ENABLED) */}
+      {voucher.showRatesOnDocument && totalCustomerPKR > 0 && (
+        <div className="dv-avoid-break mt-2 border border-slate-600 rounded-sm overflow-hidden">
+          <div className="bg-slate-200/80 border-b border-slate-600 px-2.5 py-0.5 flex items-center justify-between text-[9.5px] font-extrabold uppercase tracking-wider text-slate-900">
+            <span>Package Charges & Rate Summary (Rate • ROE • Total)</span>
+            <span className="text-[#0f2b5b] tabular-nums">
+              Grand Total: PKR {totalCustomerPKR.toLocaleString()}
+            </span>
+          </div>
+          <div className="px-2.5 py-1 bg-white grid grid-cols-4 gap-2 text-[8.5px] tabular-nums">
+            <div>
+              <span className="text-slate-500 font-semibold">Hotel: </span>
+              <strong className="text-slate-900">
+                PKR {serviceTotals.hotelCustomer.toLocaleString()}
+              </strong>
+            </div>
+            <div>
+              <span className="text-slate-500 font-semibold">Visa: </span>
+              <strong className="text-slate-900">
+                PKR {serviceTotals.visaCustomer.toLocaleString()}
+              </strong>
+              {Number(visa?.customerRate) > 0 && (
+                <span className="text-slate-500 ml-1">
+                  ({Number(visa?.customerRate)}×{Number(visa?.roe) || currMult})
+                </span>
+              )}
+            </div>
+            <div>
+              <span className="text-slate-500 font-semibold">Transport: </span>
+              <strong className="text-slate-900">
+                PKR {serviceTotals.transportCustomer.toLocaleString()}
+              </strong>
+            </div>
+            <div className="text-right">
+              <span className="text-slate-500 font-semibold">Ticket: </span>
+              <strong className="text-slate-900">
+                PKR {serviceTotals.ticketCustomer.toLocaleString()}
+              </strong>
+              {Number(ticket?.customerRate) > 0 && (
+                <span className="text-slate-500 ml-1">
+                  ({Number(ticket?.customerRate)}×{Number(ticket?.roe) || currMult})
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* SPECIAL INSTRUCTIONS */}
       {voucher.specialInstructions?.trim() && (

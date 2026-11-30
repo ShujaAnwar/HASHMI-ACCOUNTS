@@ -1,5 +1,7 @@
 import { supabase } from './supabase';
+import { invalidateDbCache } from './db';
 import {
+  Currency,
   DetailedVoucher,
   DetailedVoucherAccommodation,
   DetailedVoucherAuditEntry,
@@ -9,9 +11,11 @@ import {
   DetailedVoucherTransport,
 } from '../types';
 import {
+  computeDetailedVoucherServiceTotals,
   DEFAULT_DETAILED_VOUCHER_PREFIX,
   DEFAULT_DETAILED_VOUCHER_URDU_TERMS,
   DETAILED_VOUCHER_MASTER_HOTELS,
+  formatSlashVoucherDate,
 } from '../utils/detailedVoucherDefaults';
 
 const LOCAL_STORAGE_KEY = 'tlp_detailed_vouchers_v1';
@@ -100,6 +104,22 @@ const mapRowToDetailedVoucher = (
         : DEFAULT_DETAILED_VOUCHER_URDU_TERMS,
     visaDetails: row.visa_details || localFallbackRecord?.visaDetails,
     ticketDetails: row.ticket_details || localFallbackRecord?.ticketDetails,
+    currency:
+      (row.currency as Currency) ||
+      localFallbackRecord?.currency ||
+      Currency.PKR,
+    roe: Number(row.roe ?? localFallbackRecord?.roe ?? 1) || 1,
+    customerAmount:
+      Number(row.customer_amount ?? localFallbackRecord?.customerAmount ?? 0) ||
+      0,
+    vendorAmount:
+      Number(row.vendor_amount ?? localFallbackRecord?.vendorAmount ?? 0) || 0,
+    incomeAccountId:
+      row.income_account_id || localFallbackRecord?.incomeAccountId || '',
+    showRatesOnDocument:
+      row.show_rates_on_document !== undefined
+        ? Boolean(row.show_rates_on_document)
+        : Boolean(localFallbackRecord?.showRatesOnDocument),
     auditLog: Array.isArray(row.audit_log) ? row.audit_log : [],
     createdBy: row.created_by || '',
     createdAt: row.created_at,
@@ -143,6 +163,16 @@ const mapRowToDetailedVoucher = (
           checkin: a.checkin || '',
           checkout: a.checkout || '',
           nights: Number(a.nights) || 0,
+          customerRate:
+            Number(a.customer_rate ?? localMatch?.customerRate ?? 0) || 0,
+          vendorRate: Number(a.vendor_rate ?? localMatch?.vendorRate ?? 0) || 0,
+          roe:
+            Number(
+              a.roe ??
+                localMatch?.roe ??
+                (row.currency === 'SAR' ? row.roe : 1)
+            ) || 1,
+          vendorId: a.vendor_id || localMatch?.vendorId || '',
         };
       }
     ),
@@ -174,6 +204,16 @@ const mapRowToDetailedVoucher = (
           confirmedVendorName:
             t.confirmed_vendor_name || localMatch?.confirmedVendorName || '',
           description: t.description || '',
+          customerRate:
+            Number(t.customer_rate ?? localMatch?.customerRate ?? 0) || 0,
+          vendorRate: Number(t.vendor_rate ?? localMatch?.vendorRate ?? 0) || 0,
+          roe:
+            Number(
+              t.roe ??
+                localMatch?.roe ??
+                (row.currency === 'SAR' ? row.roe : 1)
+            ) || 1,
+          vendorId: t.vendor_id || localMatch?.vendorId || '',
         };
       }
     ),
@@ -364,12 +404,381 @@ export const DetailedVoucherService = {
     return Array.from(set);
   },
 
+  async syncLedgerEntries(
+    record: DetailedVoucher,
+    previousVoucherNo?: string
+  ): Promise<void> {
+    const voucherNumsToClear = Array.from(
+      new Set(
+        [record.voucherNo, previousVoucherNo]
+          .map((n) => (n || '').trim())
+          .filter(Boolean)
+      )
+    );
+
+    if (voucherNumsToClear.length === 0) return;
+
+    try {
+      // Clear only Detailed Voucher ledger rows (voucher_id IS NULL) matching this voucher number
+      await supabase
+        .from('ledger_entries')
+        .delete()
+        .is('voucher_id', null)
+        .in('voucher_num', voucherNumsToClear);
+
+      if (record.status === 'Cancelled') {
+        invalidateDbCache('all');
+        return;
+      }
+
+      const round2 = (n: number) => Math.round(n * 100) / 100;
+      const multiplier =
+        record.currency === Currency.SAR ? Number(record.roe) || 1 : 1;
+      const resolveRoe = (segRoe?: number) =>
+        Number(segRoe) > 0 ? Number(segRoe) : multiplier;
+      const serviceTotals = computeDetailedVoucherServiceTotals(record);
+
+      const desiredCustomerPKR =
+        Number(record.customerAmount) > 0
+          ? round2(Number(record.customerAmount) * multiplier)
+          : serviceTotals.totalCustomer;
+      const desiredVendorPKR =
+        Number(record.vendorAmount) > 0
+          ? round2(Number(record.vendorAmount) * multiplier)
+          : serviceTotals.totalVendor;
+
+      if (
+        desiredCustomerPKR <= 0 &&
+        desiredVendorPKR <= 0 &&
+        !serviceTotals.hasAnyServiceRates
+      ) {
+        invalidateDbCache('all');
+        return;
+      }
+
+      const currTag =
+        record.currency === Currency.SAR
+          ? ` (SAR @ ${Number(record.roe) || 1})`
+          : '';
+      const entryDate =
+        record.voucherDate || new Date().toISOString().split('T')[0];
+      const entries: any[] = [];
+      const headLabel = record.familyHead || 'N/A';
+
+      if (serviceTotals.hasAnyServiceRates) {
+        let postedCustPKR = 0;
+        let postedVendPKR = 0;
+
+        // 1. Hotel Accommodations
+        (record.accommodations || []).forEach((a, idx) => {
+          const cRate = Number(a.customerRate) || 0;
+          const vRate = Number(a.vendorRate ?? a.customerRate) || 0;
+          if (cRate <= 0 && vRate <= 0) return;
+          const rooms = Math.max(1, Number(a.numRooms) || 1);
+          const nights = Math.max(0, Number(a.nights) || 0);
+          const nFactor = nights > 0 ? nights : 1;
+          const segRoe = resolveRoe(a.roe);
+          const cPKR = round2(cRate * rooms * nFactor * segRoe);
+          const vPKR = round2(vRate * rooms * nFactor * segRoe);
+          const targetVendorId = a.vendorId || record.vendorId;
+          const roeNote = segRoe !== 1 ? ` (Rate ${cRate} × ROE ${segRoe})` : '';
+          const desc = `[DV] Hotel: ${headLabel} | ${a.hotelName || a.city || `#${idx + 1}`} | ${rooms} Rm × ${nights} Nts (${formatSlashVoucherDate(a.checkin)}→${formatSlashVoucherDate(a.checkout)})${roeNote}`;
+
+          if (record.customerId && cPKR > 0) {
+            postedCustPKR = round2(postedCustPKR + cPKR);
+            entries.push({
+              account_id: record.customerId,
+              voucher_id: null,
+              date: entryDate,
+              debit: cPKR,
+              credit: 0,
+              description: desc,
+              voucher_num: record.voucherNo,
+            });
+          }
+          if (targetVendorId && vPKR > 0) {
+            postedVendPKR = round2(postedVendPKR + vPKR);
+            entries.push({
+              account_id: targetVendorId,
+              voucher_id: null,
+              date: entryDate,
+              debit: 0,
+              credit: vPKR,
+              description: desc,
+              voucher_num: record.voucherNo,
+            });
+          }
+        });
+
+        // 2. Visa & Immigration
+        if (serviceTotals.visaCustomer > 0 || serviceTotals.visaVendor > 0) {
+          const cPKR = serviceTotals.visaCustomer;
+          const vPKR = serviceTotals.visaVendor;
+          const segRoe = resolveRoe(record.visaDetails?.roe);
+          const targetVendorId = record.visaDetails?.vendorId || record.vendorId;
+          const roeNote =
+            segRoe !== 1
+              ? ` (Rate ${Number(record.visaDetails?.customerRate) || 0} × ROE ${segRoe})`
+              : '';
+          const desc = `[DV] Visa: ${headLabel} | ${
+            record.visaDetails?.visaType || 'Umrah Visa'
+          } × ${serviceTotals.visaQty} Pax${roeNote}`;
+
+          if (record.customerId && cPKR > 0) {
+            postedCustPKR = round2(postedCustPKR + cPKR);
+            entries.push({
+              account_id: record.customerId,
+              voucher_id: null,
+              date: entryDate,
+              debit: cPKR,
+              credit: 0,
+              description: desc,
+              voucher_num: record.voucherNo,
+            });
+          }
+          if (targetVendorId && vPKR > 0) {
+            postedVendPKR = round2(postedVendPKR + vPKR);
+            entries.push({
+              account_id: targetVendorId,
+              voucher_id: null,
+              date: entryDate,
+              debit: 0,
+              credit: vPKR,
+              description: desc,
+              voucher_num: record.voucherNo,
+            });
+          }
+        }
+
+        // 3. Transport
+        (record.transports || []).forEach((t) => {
+          const cRate = Number(t.customerRate) || 0;
+          const vRate = Number(t.vendorRate ?? t.customerRate) || 0;
+          if (cRate <= 0 && vRate <= 0) return;
+          const qty = Math.max(1, Number(t.numVehicles) || 1);
+          const segRoe = resolveRoe(t.roe);
+          const cPKR = round2(cRate * qty * segRoe);
+          const vPKR = round2(vRate * qty * segRoe);
+          const targetVendorId = t.vendorId || record.vendorId;
+          const sectorTitle = t.isMultiSector
+            ? t.subSectors?.map((s) => s.route).filter(Boolean).join(' -> ') ||
+              'Multi-Sector'
+            : t.sector === 'CUSTOM'
+              ? t.customLabel || 'Custom Route'
+              : t.sector || t.transportType || 'Transport';
+          const roeNote = segRoe !== 1 ? ` (Rate ${cRate} × ROE ${segRoe})` : '';
+          const desc = `[DV] Transport: ${headLabel} | ${sectorTitle} (${
+            t.vehicle || 'Car'
+          } × ${qty})${roeNote}`;
+
+          if (record.customerId && cPKR > 0) {
+            postedCustPKR = round2(postedCustPKR + cPKR);
+            entries.push({
+              account_id: record.customerId,
+              voucher_id: null,
+              date: entryDate,
+              debit: cPKR,
+              credit: 0,
+              description: desc,
+              voucher_num: record.voucherNo,
+            });
+          }
+          if (targetVendorId && vPKR > 0) {
+            postedVendPKR = round2(postedVendPKR + vPKR);
+            entries.push({
+              account_id: targetVendorId,
+              voucher_id: null,
+              date: entryDate,
+              debit: 0,
+              credit: vPKR,
+              description: desc,
+              voucher_num: record.voucherNo,
+            });
+          }
+        });
+
+        // 4. Ticket / Flight
+        if (serviceTotals.ticketCustomer > 0 || serviceTotals.ticketVendor > 0) {
+          const cPKR = serviceTotals.ticketCustomer;
+          const vPKR = serviceTotals.ticketVendor;
+          const segRoe = resolveRoe(record.ticketDetails?.roe);
+          const targetVendorId =
+            record.ticketDetails?.vendorId || record.vendorId;
+          const tk = record.ticketDetails;
+          const roeNote =
+            segRoe !== 1
+              ? ` (Rate ${Number(tk?.customerRate) || 0} × ROE ${segRoe})`
+              : '';
+          const desc = `[DV] Ticket: ${headLabel} | ${
+            tk?.airline || 'Flight'
+          }${tk?.sector ? ` | ${tk.sector}` : ''}${
+            tk?.pnrOrTicketNo ? ` | PNR: ${tk.pnrOrTicketNo}` : ''
+          } × ${serviceTotals.ticketQty}${roeNote}`;
+
+          if (record.customerId && cPKR > 0) {
+            postedCustPKR = round2(postedCustPKR + cPKR);
+            entries.push({
+              account_id: record.customerId,
+              voucher_id: null,
+              date: entryDate,
+              debit: cPKR,
+              credit: 0,
+              description: desc,
+              voucher_num: record.voucherNo,
+            });
+          }
+          if (targetVendorId && vPKR > 0) {
+            postedVendPKR = round2(postedVendPKR + vPKR);
+            entries.push({
+              account_id: targetVendorId,
+              voucher_id: null,
+              date: entryDate,
+              debit: 0,
+              credit: vPKR,
+              description: desc,
+              voucher_num: record.voucherNo,
+            });
+          }
+        }
+
+        // 5. Optional manual lump-sum difference (discount/markup vs service sum)
+        const custDiff = round2(desiredCustomerPKR - postedCustPKR);
+        if (record.customerId && Math.abs(custDiff) >= 0.01) {
+          entries.push({
+            account_id: record.customerId,
+            voucher_id: null,
+            date: entryDate,
+            debit: custDiff > 0 ? custDiff : 0,
+            credit: custDiff < 0 ? Math.abs(custDiff) : 0,
+            description: `[DV] Package Adjustment: ${headLabel} | ${record.typeLabel}${currTag}`,
+            voucher_num: record.voucherNo,
+          });
+        }
+        const vendDiff = round2(desiredVendorPKR - postedVendPKR);
+        if (record.vendorId && Math.abs(vendDiff) >= 0.01) {
+          entries.push({
+            account_id: record.vendorId,
+            voucher_id: null,
+            date: entryDate,
+            debit: vendDiff < 0 ? Math.abs(vendDiff) : 0,
+            credit: vendDiff > 0 ? vendDiff : 0,
+            description: `[DV] Vendor Adjustment: ${headLabel} | ${record.typeLabel}${currTag}`,
+            voucher_num: record.voucherNo,
+          });
+        }
+
+        const marginPKR = round2(desiredCustomerPKR - desiredVendorPKR);
+        if (Math.abs(marginPKR) >= 0.01) {
+          let targetIncomeId = record.incomeAccountId;
+          if (!targetIncomeId) {
+            const { data: incomeAcc } = await supabase
+              .from('accounts')
+              .select('id')
+              .eq('type', 'REVENUE')
+              .limit(1)
+              .maybeSingle();
+            targetIncomeId = incomeAcc?.id;
+          }
+          if (targetIncomeId) {
+            entries.push({
+              account_id: targetIncomeId,
+              voucher_id: null,
+              date: entryDate,
+              debit: marginPKR < 0 ? Math.abs(marginPKR) : 0,
+              credit: marginPKR > 0 ? marginPKR : 0,
+              description: `Margin | [DV] ${headLabel} | ${record.typeLabel}${currTag}`,
+              voucher_num: record.voucherNo,
+            });
+          }
+        }
+      } else {
+        // Lump-sum fallback when no per-service rates are set
+        const hotelsSummary = (record.accommodations || [])
+          .map((a) => a.hotelName)
+          .filter(Boolean)
+          .slice(0, 2)
+          .join(' / ');
+        const paxCount = (record.mutamers || []).length;
+        const ledgerDesc = `[DV] ${headLabel} | ${record.typeLabel}${
+          record.packageCode ? ` (${record.packageCode})` : ''
+        }${hotelsSummary ? ` | ${hotelsSummary}` : ''}${
+          paxCount > 0 ? ` | PAX: ${paxCount}` : ''
+        }${currTag}`;
+
+        if (record.customerId && desiredCustomerPKR > 0) {
+          entries.push({
+            account_id: record.customerId,
+            voucher_id: null,
+            date: entryDate,
+            debit: desiredCustomerPKR,
+            credit: 0,
+            description: ledgerDesc,
+            voucher_num: record.voucherNo,
+          });
+        }
+
+        if (record.vendorId && desiredVendorPKR > 0) {
+          entries.push({
+            account_id: record.vendorId,
+            voucher_id: null,
+            date: entryDate,
+            debit: 0,
+            credit: desiredVendorPKR,
+            description: ledgerDesc,
+            voucher_num: record.voucherNo,
+          });
+        }
+
+        const marginPKR = round2(desiredCustomerPKR - desiredVendorPKR);
+        if (marginPKR !== 0 && (desiredCustomerPKR > 0 || desiredVendorPKR > 0)) {
+          let targetIncomeId = record.incomeAccountId;
+          if (!targetIncomeId) {
+            const { data: incomeAcc } = await supabase
+              .from('accounts')
+              .select('id')
+              .eq('type', 'REVENUE')
+              .limit(1)
+              .maybeSingle();
+            targetIncomeId = incomeAcc?.id;
+          }
+          if (targetIncomeId) {
+            entries.push({
+              account_id: targetIncomeId,
+              voucher_id: null,
+              date: entryDate,
+              debit: marginPKR < 0 ? Math.abs(marginPKR) : 0,
+              credit: marginPKR > 0 ? marginPKR : 0,
+              description: `Margin | ${ledgerDesc}`,
+              voucher_num: record.voucherNo,
+            });
+          }
+        }
+      }
+
+      if (entries.length > 0) {
+        const { error: ledErr } = await supabase
+          .from('ledger_entries')
+          .insert(entries);
+        if (ledErr) {
+          console.error('Detailed voucher ledger posting error:', ledErr);
+          throw ledErr;
+        }
+      }
+
+      invalidateDbCache('all');
+    } catch (err) {
+      console.warn('DetailedVoucherService.syncLedgerEntries warning:', err);
+      throw err;
+    }
+  },
+
   async save(
     payload: Omit<DetailedVoucher, 'id' | 'createdAt' | 'updatedAt'> & {
       id?: string;
       createdAt?: string;
     },
-    auditSummary?: string
+    auditSummary?: string,
+    previousVoucherNo?: string
   ): Promise<DetailedVoucher> {
     const now = new Date().toISOString();
     const userEmail = await this.getCurrentStaffEmail();
@@ -422,6 +831,12 @@ export const DetailedVoucherService = {
         terms_json: record.termsList,
         visa_details: record.visaDetails || null,
         ticket_details: record.ticketDetails || null,
+        currency: record.currency || Currency.PKR,
+        roe: Number(record.roe) || 1,
+        customer_amount: Number(record.customerAmount) || 0,
+        vendor_amount: Number(record.vendorAmount) || 0,
+        income_account_id: record.incomeAccountId || null,
+        show_rates_on_document: Boolean(record.showRatesOnDocument),
         audit_log: record.auditLog,
         created_by: record.createdBy,
         updated_at: now,
@@ -437,6 +852,12 @@ export const DetailedVoucherService = {
         delete legacyParent.booking_ref;
         delete legacyParent.visa_details;
         delete legacyParent.ticket_details;
+        delete legacyParent.currency;
+        delete legacyParent.roe;
+        delete legacyParent.customer_amount;
+        delete legacyParent.vendor_amount;
+        delete legacyParent.income_account_id;
+        delete legacyParent.show_rates_on_document;
         const retryParent = await supabase.from('detailed_vouchers').upsert(legacyParent);
         parentErr = retryParent.error;
       }
@@ -444,6 +865,7 @@ export const DetailedVoucherService = {
       if (parentErr) {
         if (isMissingTableError(parentErr)) {
           localFallbackActive = true;
+          await this.syncLedgerEntries(record, previousVoucherNo);
           return record;
         }
         throw parentErr;
@@ -510,6 +932,10 @@ export const DetailedVoucherService = {
             checkin: a.checkin || null,
             checkout: a.checkout || null,
             nights: Number(a.nights) || 0,
+            customer_rate: Number(a.customerRate) || 0,
+            vendor_rate: Number(a.vendorRate ?? a.customerRate) || 0,
+            roe: Number(a.roe) || 1,
+            vendor_id: a.vendorId || null,
           })),
           ({
             country: _c,
@@ -518,6 +944,10 @@ export const DetailedVoucherService = {
             adults: _a,
             children: _ch,
             check_in_time_note: _cn,
+            customer_rate: _cr,
+            vendor_rate: _vr,
+            roe: _roe,
+            vendor_id: _vi,
             ...rest
           }) => rest
         ),
@@ -540,6 +970,10 @@ export const DetailedVoucherService = {
             transport_booked: Boolean(t.transportBooked),
             confirmed_vendor_name: t.confirmedVendorName || '',
             description: t.description,
+            customer_rate: Number(t.customerRate) || 0,
+            vendor_rate: Number(t.vendorRate ?? t.customerRate) || 0,
+            roe: Number(t.roe) || 1,
+            vendor_id: t.vendorId || null,
           })),
           ({
             sector: _s,
@@ -552,6 +986,10 @@ export const DetailedVoucherService = {
             driver_contact: _dc,
             transport_booked: _tb,
             confirmed_vendor_name: _cv,
+            customer_rate: _cr,
+            vendor_rate: _vr,
+            roe: _roe,
+            vendor_id: _vi,
             ...rest
           }) => rest
         ),
@@ -579,18 +1017,40 @@ export const DetailedVoucherService = {
       }
     }
 
+    await this.syncLedgerEntries(record, previousVoucherNo);
     return record;
   },
 
   async delete(id: string): Promise<void> {
+    const localTarget = readLocalVouchers().find((v) => v.id === id);
+    let targetVoucherNo = localTarget?.voucherNo || '';
+
     const remaining = readLocalVouchers().filter((v) => v.id !== id);
     writeLocalVouchers(remaining);
 
     try {
+      if (!targetVoucherNo) {
+        const { data: row } = await supabase
+          .from('detailed_vouchers')
+          .select('voucher_no')
+          .eq('id', id)
+          .maybeSingle();
+        targetVoucherNo = row?.voucher_no || '';
+      }
+
+      if (targetVoucherNo) {
+        await supabase
+          .from('ledger_entries')
+          .delete()
+          .is('voucher_id', null)
+          .eq('voucher_num', targetVoucherNo);
+      }
+
       const { error } = await supabase.from('detailed_vouchers').delete().eq('id', id);
       if (error && !isMissingTableError(error)) {
         throw error;
       }
+      invalidateDbCache('all');
     } catch (err) {
       console.warn('Supabase detailed voucher delete warning:', err);
     }

@@ -4,6 +4,7 @@ import {
   Account,
   AccountType,
   AppConfig,
+  Currency,
   DetailedVoucher,
   DetailedVoucherAccommodation,
   DetailedVoucherFlight,
@@ -18,6 +19,7 @@ import DetailedVoucherDocument from './DetailedVoucherDocument';
 import { DetailedVoucherService } from '../services/DetailedVoucherService';
 import {
   calculateDetailedNights,
+  computeDetailedVoucherServiceTotals,
   computePaxSummary,
   computeTotalNights,
   DEFAULT_DETAILED_VOUCHER_PREFIX,
@@ -85,6 +87,9 @@ const createEmptyAccommodation = (): DetailedVoucherAccommodation => ({
   checkin: '',
   checkout: '',
   nights: 0,
+  customerRate: 0,
+  vendorRate: 0,
+  roe: 1,
 });
 
 const createEmptyTransport = (): DetailedVoucherTransport => ({
@@ -103,6 +108,9 @@ const createEmptyTransport = (): DetailedVoucherTransport => ({
   transportBooked: false,
   confirmedVendorName: '',
   description: '',
+  customerRate: 0,
+  vendorRate: 0,
+  roe: 1,
 });
 
 const createEmptyVisaApplicant = (
@@ -129,6 +137,9 @@ const createEmptyVisaDetails = (): DetailedVoucherVisaDetails => ({
   defaultKsaArrivalTime: '',
   defaultCheckOutDate: '',
   defaultDurationOfStay: 0,
+  customerRate: 0,
+  vendorRate: 0,
+  roe: 1,
   applicants: [],
 });
 
@@ -139,6 +150,9 @@ const createEmptyTicketDetails = (): DetailedVoucherTicketDetails => ({
   passengerName: '',
   passportNumber: '',
   notes: '',
+  customerRate: 0,
+  vendorRate: 0,
+  roe: 1,
 });
 
 const createEmptyFlight = (
@@ -170,6 +184,10 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
   );
   const vendors = useMemo(
     () => accounts.filter((a) => a.type === AccountType.VENDOR),
+    [accounts]
+  );
+  const revenueAccounts = useMemo(
+    () => accounts.filter((a) => a.type === AccountType.REVENUE),
     [accounts]
   );
 
@@ -229,6 +247,11 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
         }))
       : [createEmptyMutamer()]
   );
+  const legacyRoeFallback =
+    initialVoucher?.currency === Currency.SAR && Number(initialVoucher?.roe) > 0
+      ? Number(initialVoucher.roe)
+      : 1;
+
   const [accommodations, setAccommodations] = useState<
     DetailedVoucherAccommodation[]
   >(
@@ -236,6 +259,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
       ? initialVoucher.accommodations.map((a) => ({
           ...createEmptyAccommodation(),
           ...a,
+          roe: Number(a.roe) > 0 ? Number(a.roe) : legacyRoeFallback,
           id: isDuplicate ? makeRowId() : a.id,
         }))
       : [createEmptyAccommodation()]
@@ -245,6 +269,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
       ? initialVoucher.transports.map((t) => ({
           ...createEmptyTransport(),
           ...t,
+          roe: Number(t.roe) > 0 ? Number(t.roe) : legacyRoeFallback,
           id: isDuplicate ? makeRowId() : t.id,
         }))
       : [createEmptyTransport()]
@@ -254,6 +279,10 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
       ? {
           ...createEmptyVisaDetails(),
           ...initialVoucher.visaDetails,
+          roe:
+            Number(initialVoucher.visaDetails.roe) > 0
+              ? Number(initialVoucher.visaDetails.roe)
+              : legacyRoeFallback,
           applicants: (initialVoucher.visaDetails.applicants || []).map((a) => ({
             ...a,
             id: isDuplicate ? makeRowId() : a.id,
@@ -263,7 +292,14 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
   );
   const [ticketDetails, setTicketDetails] = useState<DetailedVoucherTicketDetails>(
     initialVoucher?.ticketDetails
-      ? { ...createEmptyTicketDetails(), ...initialVoucher.ticketDetails }
+      ? {
+          ...createEmptyTicketDetails(),
+          ...initialVoucher.ticketDetails,
+          roe:
+            Number(initialVoucher.ticketDetails.roe) > 0
+              ? Number(initialVoucher.ticketDetails.roe)
+              : legacyRoeFallback,
+        }
       : createEmptyTicketDetails()
   );
   const [flights, setFlights] = useState<DetailedVoucherFlight[]>(
@@ -275,6 +311,41 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
       : [createEmptyFlight('departure'), createEmptyFlight('arrival')]
   );
 
+  const [customerAmount, setCustomerAmount] = useState<number>(() =>
+    Math.round((Number(initialVoucher?.customerAmount) || 0) * legacyRoeFallback * 100) / 100
+  );
+  const [vendorAmount, setVendorAmount] = useState<number>(() =>
+    Math.round((Number(initialVoucher?.vendorAmount) || 0) * legacyRoeFallback * 100) / 100
+  );
+  const [incomeAccountId, setIncomeAccountId] = useState<string>(
+    initialVoucher?.incomeAccountId || ''
+  );
+  const [showRatesOnDocument, setShowRatesOnDocument] = useState<boolean>(
+    Boolean(initialVoucher?.showRatesOnDocument)
+  );
+  const [manualAmountOverride, setManualAmountOverride] = useState<boolean>(() => {
+    if (!initialVoucher) return false;
+    const initTotals = computeDetailedVoucherServiceTotals(initialVoucher);
+    if (!initTotals.hasAnyServiceRates) return false;
+    const savedCust =
+      Math.round((Number(initialVoucher.customerAmount) || 0) * legacyRoeFallback * 100) /
+      100;
+    const savedVend =
+      Math.round((Number(initialVoucher.vendorAmount) || 0) * legacyRoeFallback * 100) /
+      100;
+    const calcCust = Math.round(initTotals.totalCustomer * 100) / 100;
+    const calcVend = Math.round(initTotals.totalVendor * 100) / 100;
+    return savedCust !== calcCust || savedVend !== calcVend;
+  });
+  const [isCustomTypeLabel, setIsCustomTypeLabel] = useState<boolean>(
+    Boolean(
+      initialVoucher?.typeLabel &&
+        !DETAILED_VOUCHER_TYPE_LABELS.includes(
+          initialVoucher.typeLabel.toUpperCase()
+        )
+    )
+  );
+
   const [hotelSuggestions, setHotelSuggestions] = useState<string[]>([]);
   const [showLivePreview, setShowLivePreview] = useState<boolean>(true);
   const [staffEmail, setStaffEmail] = useState<string>('');
@@ -283,6 +354,12 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
   const [importFeedback, setImportFeedback] = useState<string>('');
 
   const excelInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!incomeAccountId && revenueAccounts.length > 0) {
+      setIncomeAccountId(revenueAccounts[0].id);
+    }
+  }, [incomeAccountId, revenueAccounts]);
 
   useEffect(() => {
     DetailedVoucherService.getSavedHotelSuggestions().then(setHotelSuggestions);
@@ -310,6 +387,36 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
     [flights]
   );
 
+  const serviceTotals = useMemo(
+    () =>
+      computeDetailedVoucherServiceTotals({
+        accommodations,
+        transports,
+        visaDetails,
+        ticketDetails,
+        currency: Currency.PKR,
+        roe: 1,
+      }),
+    [accommodations, transports, visaDetails, ticketDetails]
+  );
+
+  useEffect(() => {
+    if (serviceTotals.hasAnyServiceRates && !manualAmountOverride) {
+      setCustomerAmount(Math.round(serviceTotals.totalCustomer * 100) / 100);
+      setVendorAmount(Math.round(serviceTotals.totalVendor * 100) / 100);
+    }
+  }, [
+    serviceTotals.hasAnyServiceRates,
+    serviceTotals.totalCustomer,
+    serviceTotals.totalVendor,
+    manualAmountOverride,
+  ]);
+
+  const customerTotalPKR = Math.round((Number(customerAmount) || 0) * 100) / 100;
+  const vendorTotalPKR = Math.round((Number(vendorAmount) || 0) * 100) / 100;
+  const marginTotalPKR =
+    Math.round((customerTotalPKR - vendorTotalPKR) * 100) / 100;
+
   const previewVoucher: DetailedVoucher = useMemo(
     () => ({
       id: isEditingExisting && initialVoucher?.id ? initialVoucher.id : 'preview-temp',
@@ -334,6 +441,12 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
       visaDetails,
       ticketDetails,
       flights,
+      currency: Currency.PKR,
+      roe: 1,
+      customerAmount,
+      vendorAmount,
+      incomeAccountId,
+      showRatesOnDocument,
       auditLog: initialVoucher?.auditLog || [],
     }),
     [
@@ -359,6 +472,10 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
       visaDetails,
       ticketDetails,
       flights,
+      customerAmount,
+      vendorAmount,
+      incomeAccountId,
+      showRatesOnDocument,
     ]
   );
 
@@ -789,7 +906,9 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
               t.transporter.trim() ||
               t.transportType.trim() ||
               t.driverName?.trim() ||
-              t.description.trim()
+              t.description.trim() ||
+              Number(t.customerRate) > 0 ||
+              Number(t.vendorRate) > 0
           ),
           visaDetails,
           ticketDetails,
@@ -800,10 +919,17 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
               f.depDatetime ||
               f.arrDatetime
           ),
+          currency: Currency.PKR,
+          roe: 1,
+          customerAmount: Number(customerAmount) || 0,
+          vendorAmount: Number(vendorAmount) || 0,
+          incomeAccountId: incomeAccountId || undefined,
+          showRatesOnDocument,
           auditLog: isDuplicate ? [] : initialVoucher?.auditLog || [],
           createdBy: isDuplicate ? undefined : initialVoucher?.createdBy,
         },
-        auditSummary
+        auditSummary,
+        isEditingExisting ? initialVoucher?.voucherNo : undefined
       );
       onSaveSuccess(saved);
     } catch (err: any) {
@@ -913,6 +1039,172 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                 />
               </div>
             </div>
+
+            {/* Ledger Billing & Account Posting */}
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                  Billing & Customer / Vendor Ledger Impact
+                </span>
+                <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showRatesOnDocument}
+                    onChange={(e) => setShowRatesOnDocument(e.target.checked)}
+                    className="w-3.5 h-3.5 rounded text-indigo-600"
+                  />
+                  <span>Show Customer Rates on Print/PDF</span>
+                </label>
+              </div>
+
+              {/* Service-Wise Totals Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-[11px]">
+                <div>
+                  <span className="block text-[9.5px] font-bold uppercase text-slate-400">
+                    Hotel Total (PKR)
+                  </span>
+                  <span className="font-extrabold text-slate-800 dark:text-slate-200 tabular-nums">
+                    PKR {serviceTotals.hotelCustomer.toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[9.5px] font-bold uppercase text-slate-400">
+                    Visa Total (PKR)
+                  </span>
+                  <span className="font-extrabold text-slate-800 dark:text-slate-200 tabular-nums">
+                    PKR {serviceTotals.visaCustomer.toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[9.5px] font-bold uppercase text-slate-400">
+                    Transport Total (PKR)
+                  </span>
+                  <span className="font-extrabold text-slate-800 dark:text-slate-200 tabular-nums">
+                    PKR {serviceTotals.transportCustomer.toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[9.5px] font-bold uppercase text-slate-400">
+                    Ticket Total (PKR)
+                  </span>
+                  <span className="font-extrabold text-slate-800 dark:text-slate-200 tabular-nums">
+                    PKR {serviceTotals.ticketCustomer.toLocaleString()}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400">
+                      Customer Total (Dr) (PKR)
+                    </label>
+                    {manualAmountOverride && serviceTotals.hasAnyServiceRates && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManualAmountOverride(false);
+                          setCustomerAmount(serviceTotals.totalCustomer);
+                          setVendorAmount(serviceTotals.totalVendor);
+                        }}
+                        className="text-[9.5px] font-bold text-blue-600 hover:underline"
+                      >
+                        Auto Sum
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={customerAmount || ''}
+                    onChange={(e) => {
+                      setManualAmountOverride(true);
+                      setCustomerAmount(Math.max(0, Number(e.target.value) || 0));
+                    }}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800 text-xs font-extrabold text-emerald-800 dark:text-emerald-200 tabular-nums outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[10px] font-bold uppercase text-rose-700 dark:text-rose-400">
+                      Vendor Total (Cr) (PKR)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManualAmountOverride(true);
+                        setVendorAmount(customerAmount);
+                      }}
+                      className="text-[9.5px] font-bold text-blue-600 hover:underline"
+                    >
+                      = Same
+                    </button>
+                  </div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={vendorAmount || ''}
+                    onChange={(e) => {
+                      setManualAmountOverride(true);
+                      setVendorAmount(Math.max(0, Number(e.target.value) || 0));
+                    }}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 rounded-xl bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-800 text-xs font-extrabold text-rose-800 dark:text-rose-200 tabular-nums outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    Profit / Margin A/C
+                  </label>
+                  <select
+                    value={incomeAccountId}
+                    onChange={(e) => setIncomeAccountId(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none"
+                  >
+                    <option value="">Auto Revenue</option>
+                    {revenueAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {(customerTotalPKR > 0 || vendorTotalPKR > 0) && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 rounded-xl bg-slate-900 dark:bg-slate-950 text-white text-xs">
+                  <div>
+                    <span className="block text-[9.5px] uppercase text-slate-400 font-bold">
+                      Customer Ledger Debit
+                    </span>
+                    <span className="font-extrabold text-emerald-400 tabular-nums">
+                      PKR {customerTotalPKR.toLocaleString()} Dr
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[9.5px] uppercase text-slate-400 font-bold">
+                      Vendor Ledger Credit
+                    </span>
+                    <span className="font-extrabold text-rose-400 tabular-nums">
+                      PKR {vendorTotalPKR.toLocaleString()} Cr
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[9.5px] uppercase text-slate-400 font-bold">
+                      Margin / Service Profit
+                    </span>
+                    <span className="font-extrabold text-amber-400 tabular-nums">
+                      PKR {marginTotalPKR.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* B. VOUCHER HEADER & C. FAMILY HEAD */}
@@ -942,20 +1234,36 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
 
               <div>
                 <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                  Voucher Type Label
+                  Voucher Type / Package List
                 </label>
-                <input
-                  type="text"
-                  list="dv-type-labels"
-                  value={typeLabel}
-                  onChange={(e) => setTypeLabel(e.target.value.toUpperCase())}
+                <select
+                  value={isCustomTypeLabel ? '__CUSTOM__' : typeLabel}
+                  onChange={(e) => {
+                    if (e.target.value === '__CUSTOM__') {
+                      setIsCustomTypeLabel(true);
+                    } else {
+                      setIsCustomTypeLabel(false);
+                      setTypeLabel(e.target.value);
+                    }
+                  }}
                   className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold uppercase outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                <datalist id="dv-type-labels">
+                >
                   {DETAILED_VOUCHER_TYPE_LABELS.map((lbl) => (
-                    <option key={lbl} value={lbl} />
+                    <option key={lbl} value={lbl}>
+                      {lbl}
+                    </option>
                   ))}
-                </datalist>
+                  <option value="__CUSTOM__">Custom Label...</option>
+                </select>
+                {isCustomTypeLabel && (
+                  <input
+                    type="text"
+                    value={typeLabel}
+                    onChange={(e) => setTypeLabel(e.target.value.toUpperCase())}
+                    placeholder="Enter custom voucher label..."
+                    className="mt-1.5 w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-blue-300 text-xs font-bold uppercase outline-none"
+                  />
+                )}
               </div>
 
               <div>
@@ -1659,6 +1967,70 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                       </div>
                     </div>
 
+                    {/* Hotel Rate, ROE & Total Sub-Bar */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
+                          Rate (/ Rm / Nt)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={acc.customerRate || ''}
+                          onChange={(e) => {
+                            const val = Math.max(0, Number(e.target.value) || 0);
+                            updateAccommodation(acc.id, {
+                              customerRate: val,
+                              vendorRate: val,
+                            });
+                          }}
+                          placeholder="0"
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
+                          ROE
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={acc.roe ?? 1}
+                          onChange={(e) =>
+                            updateAccommodation(acc.id, {
+                              roe: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          placeholder="1"
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-blue-700 dark:text-blue-300 tabular-nums outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400 mb-1">
+                          Total (PKR)
+                        </label>
+                        <div className="w-full px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs font-extrabold text-emerald-800 dark:text-emerald-200 tabular-nums flex items-center justify-between">
+                          <span>
+                            PKR{' '}
+                            {(
+                              Math.round(
+                                (Number(acc.customerRate) || 0) *
+                                  Math.max(1, Number(acc.numRooms) || 1) *
+                                  (acc.nights > 0 ? acc.nights : 1) *
+                                  (Number(acc.roe) > 0 ? Number(acc.roe) : 1) *
+                                  100
+                              ) / 100
+                            ).toLocaleString()}
+                          </span>
+                          <span className="text-[9.5px] font-semibold text-emerald-600/80 dark:text-emerald-400/80">
+                            {acc.numRooms ?? 1}R×{acc.nights > 0 ? acc.nights : 1}N
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
                     {invalidDates && (
                       <p className="text-[11px] font-bold text-rose-600">
                         Check-out date cannot be before Check-in date.
@@ -1707,7 +2079,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-center p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700">
               <label className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1737,6 +2109,39 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[10px] font-bold uppercase text-slate-500">
+                    Visa Qty
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateVisaDefaults({
+                        quantity: Math.max(
+                          1,
+                          visaDetails.applicants.length || mutamers.length
+                        ),
+                      })
+                    }
+                    className="text-[9.5px] font-bold text-blue-600 hover:underline"
+                  >
+                    = PAX
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  value={visaDetails.quantity ?? serviceTotals.visaQty ?? 0}
+                  onChange={(e) =>
+                    updateVisaDefaults({
+                      quantity: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-center tabular-nums outline-none"
+                />
               </div>
 
               <div>
@@ -1822,6 +2227,61 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                 >
                   Apply Travel Details to All
                 </button>
+              </div>
+            </div>
+
+            {/* Visa Rate, ROE & Total Sub-Bar */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
+                  Rate (/ Visa)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={visaDetails.customerRate || ''}
+                  onChange={(e) => {
+                    const val = Math.max(0, Number(e.target.value) || 0);
+                    updateVisaDefaults({
+                      customerRate: val,
+                      vendorRate: val,
+                    });
+                  }}
+                  placeholder="0"
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
+                  ROE
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={visaDetails.roe ?? 1}
+                  onChange={(e) =>
+                    updateVisaDefaults({
+                      roe: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  placeholder="1"
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-blue-700 dark:text-blue-300 tabular-nums outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400 mb-1">
+                  Total (PKR)
+                </label>
+                <div className="w-full px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs font-extrabold text-emerald-800 dark:text-emerald-200 tabular-nums flex items-center justify-between">
+                  <span>PKR {serviceTotals.visaCustomer.toLocaleString()}</span>
+                  <span className="text-[9.5px] font-semibold text-emerald-600/80 dark:text-emerald-400/80">
+                    {serviceTotals.visaQty} Pax
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -2384,6 +2844,69 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                       />
                     </div>
                   </div>
+
+                  {/* Transport Rate, ROE & Total Sub-Bar */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
+                        Rate (/ Vehicle)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={tr.customerRate || ''}
+                        onChange={(e) => {
+                          const val = Math.max(0, Number(e.target.value) || 0);
+                          updateTransport(tr.id, {
+                            customerRate: val,
+                            vendorRate: val,
+                          });
+                        }}
+                        placeholder="0"
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
+                        ROE
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={tr.roe ?? 1}
+                        onChange={(e) =>
+                          updateTransport(tr.id, {
+                            roe: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        placeholder="1"
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-blue-700 dark:text-blue-300 tabular-nums outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400 mb-1">
+                        Total (PKR)
+                      </label>
+                      <div className="w-full px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs font-extrabold text-emerald-800 dark:text-emerald-200 tabular-nums flex items-center justify-between">
+                        <span>
+                          PKR{' '}
+                          {(
+                            Math.round(
+                              (Number(tr.customerRate) || 0) *
+                                Math.max(1, Number(tr.numVehicles) || 1) *
+                                (Number(tr.roe) > 0 ? Number(tr.roe) : 1) *
+                                100
+                            ) / 100
+                          ).toLocaleString()}
+                        </span>
+                        <span className="text-[9.5px] font-semibold text-emerald-600/80 dark:text-emerald-400/80">
+                          {tr.numVehicles ?? 1} Veh
+                        </span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               ))}
             </div>
@@ -2512,6 +3035,94 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs outline-none"
                 />
               </div>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[10px] font-bold uppercase text-slate-500">
+                    Ticket Qty
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTicketDetails((prev) => ({
+                        ...prev,
+                        quantity: Math.max(1, mutamers.length),
+                      }))
+                    }
+                    className="text-[9.5px] font-bold text-blue-600 hover:underline"
+                  >
+                    = PAX
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  value={ticketDetails.quantity ?? serviceTotals.ticketQty ?? 0}
+                  onChange={(e) =>
+                    setTicketDetails((prev) => ({
+                      ...prev,
+                      quantity: Math.max(0, Number(e.target.value) || 0),
+                    }))
+                  }
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-center tabular-nums outline-none"
+                />
+              </div>
+
+              {/* Ticket Rate, ROE & Total Sub-Bar */}
+              <div className="sm:col-span-2 lg:col-span-3 pt-2 border-t border-cyan-200/70 dark:border-cyan-800/50 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
+                    Rate (/ Ticket)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={ticketDetails.customerRate || ''}
+                    onChange={(e) => {
+                      const val = Math.max(0, Number(e.target.value) || 0);
+                      setTicketDetails((prev) => ({
+                        ...prev,
+                        customerRate: val,
+                        vendorRate: val,
+                      }));
+                    }}
+                    placeholder="0"
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums outline-none focus:ring-2 focus:ring-cyan-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
+                    ROE
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={ticketDetails.roe ?? 1}
+                    onChange={(e) =>
+                      setTicketDetails((prev) => ({
+                        ...prev,
+                        roe: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                    placeholder="1"
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-blue-700 dark:text-blue-300 tabular-nums outline-none focus:ring-2 focus:ring-cyan-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400 mb-1">
+                    Total (PKR)
+                  </label>
+                  <div className="w-full px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs font-extrabold text-emerald-800 dark:text-emerald-200 tabular-nums flex items-center justify-between">
+                    <span>PKR {serviceTotals.ticketCustomer.toLocaleString()}</span>
+                    <span className="text-[9.5px] font-semibold text-emerald-600/80 dark:text-emerald-400/80">
+                      {serviceTotals.ticketQty} Tkt
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
 
             {(['departure', 'arrival'] as const).map((dir) => {
@@ -2577,18 +3188,41 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                         <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
                           Sector
                         </label>
-                        <input
-                          type="text"
-                          list="dv-flight-sectors"
-                          value={fl.sector}
-                          onChange={(e) =>
-                            updateFlight(fl.id, {
-                              sector: e.target.value.toUpperCase(),
-                            })
+                        <select
+                          value={
+                            DETAILED_VOUCHER_FLIGHT_SECTORS.includes(fl.sector)
+                              ? fl.sector
+                              : '__CUSTOM__'
                           }
-                          placeholder="ISB-MED"
+                          onChange={(e) => {
+                            if (e.target.value === '__CUSTOM__') {
+                              updateFlight(fl.id, { sector: '' });
+                            } else {
+                              updateFlight(fl.id, { sector: e.target.value });
+                            }
+                          }}
                           className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold uppercase outline-none"
-                        />
+                        >
+                          {DETAILED_VOUCHER_FLIGHT_SECTORS.map((sec) => (
+                            <option key={sec} value={sec}>
+                              {sec}
+                            </option>
+                          ))}
+                          <option value="__CUSTOM__">Custom...</option>
+                        </select>
+                        {!DETAILED_VOUCHER_FLIGHT_SECTORS.includes(fl.sector) && (
+                          <input
+                            type="text"
+                            value={fl.sector}
+                            onChange={(e) =>
+                              updateFlight(fl.id, {
+                                sector: e.target.value.toUpperCase(),
+                              })
+                            }
+                            placeholder="KHI - JED"
+                            className="mt-1 w-full px-2 py-1.5 rounded-lg border border-blue-300 bg-white dark:bg-slate-900 text-xs font-bold uppercase outline-none"
+                          />
+                        )}
                       </div>
                       <div className="sm:col-span-2">
                         <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
