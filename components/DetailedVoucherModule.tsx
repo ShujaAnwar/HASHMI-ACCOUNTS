@@ -35,6 +35,8 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
   const [usingLocalFallback, setUsingLocalFallback] = useState<boolean>(false);
   const [syncErrorMsg, setSyncErrorMsg] = useState<string | null>(null);
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
+  const [missingLedgerVoucherNos, setMissingLedgerVoucherNos] = useState<string[]>([]);
+  const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
 
   const [viewMode, setViewMode] = useState<'LIST' | 'FORM'>('LIST');
   const [editingVoucher, setEditingVoucher] = useState<DetailedVoucher | null>(
@@ -92,10 +94,35 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
       setUsingLocalFallback(DetailedVoucherService.isUsingLocalFallback());
       setSyncErrorMsg(DetailedVoucherService.getLastSyncError());
       setPendingSyncCount(DetailedVoucherService.getPendingSyncCount());
+      const missingNos =
+        await DetailedVoucherService.getMissingCloudVoucherNumbers(
+          list.map((v) => v.voucherNo)
+        );
+      setMissingLedgerVoucherNos(missingNos);
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleSyncToCloud = async () => {
+    setIsSyncingCloud(true);
+    try {
+      const res = await DetailedVoucherService.syncPendingToCloud();
+      await loadData();
+      if (res.synced > 0 && res.failed === 0) {
+        showToast(`Synced ${res.synced} detailed voucher(s) to Supabase cloud.`);
+      } else if (res.failed > 0) {
+        showToast(
+          res.error ||
+            `Cloud sync failed for ${res.failed} voucher(s). Run SQL schema in Supabase.`
+        );
+      } else {
+        showToast('All local detailed vouchers are already synced.');
+      }
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  };
 
   useEffect(() => {
     loadData();
@@ -351,27 +378,45 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
         </div>
       )}
 
-      {/* Supabase SQL migration / sync notice when running on local fallback or pending sync */}
-      {(usingLocalFallback || pendingSyncCount > 0) && (
+      {/* Supabase SQL migration / sync notice when running on local fallback, pending sync, or missing cloud rows */}
+      {(usingLocalFallback ||
+        pendingSyncCount > 0 ||
+        missingLedgerVoucherNos.length > 0) && (
         <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
-          <div className="text-xs text-amber-900 dark:text-amber-200">
-            <strong className="uppercase tracking-wide">
-              Cloud Database Sync Pending{pendingSyncCount > 0 ? ` (${pendingSyncCount})` : ''}:
-            </strong>{' '}
-            Detailed Vouchers are saved in browser storage so nothing is lost.
-            {syncErrorMsg ? ` (${syncErrorMsg})` : ''} Run the Detailed Voucher
-            SQL in Supabase SQL Editor to sync across all devices.
+          <div className="text-xs text-amber-900 dark:text-amber-200 space-y-1">
+            <div>
+              <strong className="uppercase tracking-wide">
+                Cloud Database Sync Pending
+                {pendingSyncCount > 0 ? ` (${pendingSyncCount})` : ''}:
+              </strong>{' '}
+              {pendingSyncCount > 0 || usingLocalFallback
+                ? 'Detailed Vouchers are saved in this browser and need cloud sync to appear on the live app.'
+                : `Ledger entries found for ${missingLedgerVoucherNos.join(', ')}, but those voucher rows are not in Supabase detailed_vouchers yet. Open the browser/AI Studio tab where they were created (it auto-syncs now), or run Copy SQL Schema in Supabase SQL Editor.`}
+              {syncErrorMsg ? ` (${syncErrorMsg})` : ''}
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              navigator.clipboard.writeText(DETAILED_VOUCHER_SQL_SCHEMA);
-              showToast('Detailed Voucher SQL copied to clipboard!');
-            }}
-            className="shrink-0 px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 transition-colors"
-          >
-            Copy SQL Schema
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {pendingSyncCount > 0 && (
+              <button
+                type="button"
+                onClick={handleSyncToCloud}
+                disabled={isSyncingCloud}
+                className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 disabled:opacity-50 transition-colors"
+              >
+                {isSyncingCloud ? 'Syncing...' : 'Sync to Cloud'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(DETAILED_VOUCHER_SQL_SCHEMA);
+                showToast('Detailed Voucher SQL copied to clipboard!');
+              }}
+              className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 transition-colors"
+            >
+              Copy SQL Schema
+            </button>
+          </div>
         </div>
       )}
 

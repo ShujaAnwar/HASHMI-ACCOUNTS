@@ -20,6 +20,7 @@ import {
 
 const LOCAL_STORAGE_KEY = 'tlp_detailed_vouchers_v1';
 const PENDING_SYNC_KEY = 'tlp_detailed_vouchers_pending_sync_v1';
+const DELETED_SYNC_KEY = 'tlp_detailed_vouchers_deleted_v1';
 
 const isMissingTableError = (err: any): boolean => {
   if (!err) return false;
@@ -30,7 +31,7 @@ const isMissingTableError = (err: any): boolean => {
     code === 'PGRST205' ||
     msg.includes('does not exist') ||
     msg.includes('could not find the table') ||
-    msg.includes('relation')
+    (msg.includes('relation') && msg.includes('does not exist'))
   );
 };
 
@@ -38,7 +39,12 @@ const isMissingColumnError = (err: any): boolean => {
   if (!err) return false;
   const code = String(err.code || '').toUpperCase();
   const msg = String(err.message || '').toLowerCase();
-  return code === '42703' || code === 'PGRST204' || msg.includes('column');
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    msg.includes('could not find the') ||
+    (msg.includes('column') && msg.includes('does not exist'))
+  );
 };
 
 const generateUuid = (): string => {
@@ -109,9 +115,33 @@ const clearPendingSync = (id: string): void => {
   }
 };
 
+const readDeletedSet = (): Set<string> => {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(DELETED_SYNC_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed) : new Set();
+  } catch {
+    return new Set();
+  }
+};
+
+const markDeletedId = (id: string): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    const set = readDeletedSet();
+    set.add(id);
+    const trimmed = Array.from(set).slice(-200);
+    localStorage.setItem(DELETED_SYNC_KEY, JSON.stringify(trimmed));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
 const extractMissingColumnName = (err: any): string | null => {
   const msg = String(err?.message || '') + ' ' + String(err?.details || '');
-  const pgrstMatch = msg.match(/Could not find the '([^']+)' column/i);
+  const pgrstMatch = msg.match(/Could not find the ['"]([^'"]+)['"] column/i);
   if (pgrstMatch) return pgrstMatch[1];
   const pgQuoteMatch = msg.match(/column "([^"]+)" of relation/i);
   if (pgQuoteMatch) return pgQuoteMatch[1];
@@ -134,7 +164,7 @@ const mapRowToDetailedVoucher = (
 
   return {
     id: row.id,
-    voucherNo: row.voucher_no,
+    voucherNo: row.voucher_no || localFallbackRecord?.voucherNo || '',
     manualNo: row.manual_no || '',
     bookingRef: row.booking_ref || localFallbackRecord?.bookingRef || '',
     voucherDate: row.date || new Date().toISOString().split('T')[0],
@@ -287,6 +317,247 @@ const mapRowToDetailedVoucher = (
 
 let localFallbackActive = false;
 let lastSyncError: string | null = null;
+let autoSyncInProgress = false;
+
+const upsertVoucherRecordToCloud = async (
+  record: DetailedVoucher
+): Promise<void> => {
+  const now = record.updatedAt || new Date().toISOString();
+  const parentPayloadFull: any = {
+    id: record.id,
+    voucher_no: record.voucherNo,
+    manual_no: record.manualNo || null,
+    booking_ref: record.bookingRef || null,
+    date: record.voucherDate || now.split('T')[0],
+    customer_id: record.customerId || null,
+    vendor_id: record.vendorId || null,
+    brand_name: record.brandName,
+    type_label: record.typeLabel,
+    package_name: record.packageName,
+    package_code: record.packageCode,
+    whatsapp: record.whatsapp,
+    family_head: record.familyHead,
+    status: record.status,
+    special_instructions: record.specialInstructions,
+    terms_json: record.termsList,
+    visa_details: record.visaDetails || null,
+    ticket_details: record.ticketDetails || null,
+    currency: record.currency || Currency.PKR,
+    roe: Number(record.roe) || 1,
+    customer_amount: Number(record.customerAmount) || 0,
+    vendor_amount: Number(record.vendorAmount) || 0,
+    income_account_id: record.incomeAccountId || null,
+    show_rates_on_document: Boolean(record.showRatesOnDocument),
+    audit_log: record.auditLog,
+    created_by: record.createdBy,
+    updated_at: now,
+  };
+
+  const LEGACY_REMOVABLE_KEYS = [
+    'booking_ref',
+    'visa_details',
+    'ticket_details',
+    'currency',
+    'roe',
+    'customer_amount',
+    'vendor_amount',
+    'income_account_id',
+    'show_rates_on_document',
+  ];
+
+  let currentPayload: Record<string, any> = { ...parentPayloadFull };
+  let parentErr: any = null;
+
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const res = await supabase
+      .from('detailed_vouchers')
+      .upsert(currentPayload);
+    parentErr = res.error;
+    if (!parentErr) break;
+    if (!isMissingColumnError(parentErr)) break;
+
+    const missingCol = extractMissingColumnName(parentErr);
+    if (missingCol && missingCol in currentPayload) {
+      const next = { ...currentPayload };
+      delete next[missingCol];
+      currentPayload = next;
+      continue;
+    }
+
+    let strippedAny = false;
+    const next = { ...currentPayload };
+    for (const k of LEGACY_REMOVABLE_KEYS) {
+      if (k in next) {
+        delete next[k];
+        strippedAny = true;
+      }
+    }
+    if (!strippedAny) break;
+    currentPayload = next;
+  }
+
+  if (parentErr) {
+    throw parentErr;
+  }
+
+  await Promise.all([
+    supabase.from('voucher_mutamers').delete().eq('voucher_id', record.id),
+    supabase.from('voucher_accommodations').delete().eq('voucher_id', record.id),
+    supabase.from('voucher_transports').delete().eq('voucher_id', record.id),
+    supabase.from('voucher_flights').delete().eq('voucher_id', record.id),
+  ]);
+
+  const saveChildSafe = async (
+    table: string,
+    fullRows: any[],
+    legacyMapper: (r: any) => any
+  ) => {
+    if (fullRows.length === 0) return;
+    let rowsToInsert = fullRows;
+    let usedLegacyMapper = false;
+
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const { error } = await supabase.from(table).insert(rowsToInsert);
+      if (!error) return;
+      if (!isMissingColumnError(error)) {
+        console.warn(`Child table ${table} insert error:`, error);
+        return;
+      }
+      const missingCol = extractMissingColumnName(error);
+      if (missingCol && missingCol in rowsToInsert[0]) {
+        rowsToInsert = rowsToInsert.map((r) => {
+          const copy = { ...r };
+          delete copy[missingCol];
+          return copy;
+        });
+        continue;
+      }
+      if (!usedLegacyMapper) {
+        usedLegacyMapper = true;
+        rowsToInsert = fullRows.map(legacyMapper);
+        continue;
+      }
+      return;
+    }
+  };
+
+  await Promise.all([
+    saveChildSafe(
+      'voucher_mutamers',
+      (record.mutamers || []).map((m, idx) => ({
+        voucher_id: record.id,
+        sort_order: idx,
+        passport: (m.passportNo || '').trim().toUpperCase(),
+        name: (m.mutamerName || '').trim(),
+        gender: m.gender,
+        pax_type: m.paxType,
+        bed: m.bed,
+        mofa_no: m.mofaNo,
+        grp_no: m.grpNo,
+        visa_no: m.visaNo,
+        pnr: m.pnr,
+      })),
+      (r) => r
+    ),
+    saveChildSafe(
+      'voucher_accommodations',
+      (record.accommodations || []).map((a, idx) => ({
+        voucher_id: record.id,
+        sort_order: idx,
+        city: a.city,
+        country: a.country || 'Saudi Arabia',
+        hotel: a.hotelName,
+        or_similar: a.orSimilar,
+        view: a.view,
+        meal: a.meal,
+        meals: a.meals || [],
+        conf_no: a.confirmationNo,
+        room_type: a.roomType,
+        num_rooms: a.numRooms ?? 1,
+        adults: a.adults ?? 2,
+        children: a.children ?? 0,
+        check_in_time_note: a.checkInTimeNote || '4:00 PM - 06:00 PM',
+        checkin: a.checkin || null,
+        checkout: a.checkout || null,
+        nights: Number(a.nights) || 0,
+        customer_rate: Number(a.customerRate) || 0,
+        vendor_rate: Number(a.vendorRate ?? a.customerRate) || 0,
+        roe: Number(a.roe) || 1,
+        vendor_id: a.vendorId || null,
+      })),
+      ({
+        country: _c,
+        meals: _m,
+        num_rooms: _nr,
+        adults: _a,
+        children: _ch,
+        check_in_time_note: _cn,
+        customer_rate: _cr,
+        vendor_rate: _vr,
+        roe: _roe,
+        vendor_id: _vi,
+        ...rest
+      }) => rest
+    ),
+    saveChildSafe(
+      'voucher_transports',
+      (record.transports || []).map((t, idx) => ({
+        voucher_id: record.id,
+        sort_order: idx,
+        travel_date: t.travelDate || null,
+        sector: t.sector || '',
+        custom_label: t.customLabel || '',
+        vehicle: t.vehicle || 'Car',
+        num_vehicles: t.numVehicles ?? 1,
+        is_multi_sector: Boolean(t.isMultiSector),
+        sub_sectors: t.subSectors || [],
+        transporter: t.transporter,
+        type: t.transportType,
+        driver_name: t.driverName || '',
+        driver_contact: t.driverContact || '',
+        transport_booked: Boolean(t.transportBooked),
+        confirmed_vendor_name: t.confirmedVendorName || '',
+        description: t.description,
+        customer_rate: Number(t.customerRate) || 0,
+        vendor_rate: Number(t.vendorRate ?? t.customerRate) || 0,
+        roe: Number(t.roe) || 1,
+        vendor_id: t.vendorId || null,
+      })),
+      ({
+        sector: _s,
+        custom_label: _cl,
+        vehicle: _v,
+        num_vehicles: _nv,
+        is_multi_sector: _im,
+        sub_sectors: _ss,
+        driver_name: _dn,
+        driver_contact: _dc,
+        transport_booked: _tb,
+        confirmed_vendor_name: _cv,
+        customer_rate: _cr,
+        vendor_rate: _vr,
+        roe: _roe,
+        vendor_id: _vi,
+        ...rest
+      }) => rest
+    ),
+    saveChildSafe(
+      'voucher_flights',
+      (record.flights || []).map((f, idx) => ({
+        voucher_id: record.id,
+        sort_order: idx,
+        direction: f.direction,
+        flight_no: f.flightNo,
+        airline: f.airline || '',
+        pnr: f.pnr || '',
+        sector: f.sector,
+        dep_datetime: f.depDatetime,
+        arr_datetime: f.arrDatetime,
+      })),
+      ({ airline: _a, pnr: _p, ...rest }) => rest
+    ),
+  ]);
+};
 
 export const DetailedVoucherService = {
   isUsingLocalFallback(): boolean {
@@ -310,10 +581,91 @@ export const DetailedVoucherService = {
     }
   },
 
+  async syncPendingToCloud(): Promise<{
+    synced: number;
+    failed: number;
+    error?: string;
+  }> {
+    if (autoSyncInProgress) {
+      return { synced: 0, failed: 0 };
+    }
+    autoSyncInProgress = true;
+    let synced = 0;
+    let failed = 0;
+    let latestErr: string | undefined;
+
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData?.session) {
+        return { synced: 0, failed: 0, error: 'Not signed in to Supabase' };
+      }
+
+      const localRecords = readLocalVouchers();
+      const pendingMap = readPendingSyncMap();
+      const deletedSet = readDeletedSet();
+      const candidates = localRecords.filter(
+        (r) => !deletedSet.has(r.id) && Boolean(pendingMap[r.id])
+      );
+
+      for (const rec of candidates) {
+        try {
+          await upsertVoucherRecordToCloud(rec);
+          clearPendingSync(rec.id);
+          synced++;
+        } catch (err: any) {
+          failed++;
+          latestErr = err?.message || String(err || 'Cloud sync failed');
+          markPendingSync(rec.id, latestErr);
+          if (isMissingTableError(err)) {
+            localFallbackActive = true;
+          }
+        }
+      }
+
+      if (failed === 0 && synced > 0) {
+        lastSyncError = null;
+        localFallbackActive = false;
+      } else if (latestErr) {
+        lastSyncError = latestErr;
+      }
+
+      return { synced, failed, error: latestErr };
+    } finally {
+      autoSyncInProgress = false;
+    }
+  },
+
+  async getMissingCloudVoucherNumbers(
+    knownVoucherNos: string[]
+  ): Promise<string[]> {
+    try {
+      const knownSet = new Set(
+        knownVoucherNos.map((n) => (n || '').trim().toUpperCase()).filter(Boolean)
+      );
+      const { data, error } = await supabase
+        .from('ledger_entries')
+        .select('voucher_num')
+        .is('voucher_id', null)
+        .ilike('description', '[DV]%')
+        .limit(500);
+      if (error || !data) return [];
+      const missing = new Set<string>();
+      data.forEach((row: any) => {
+        const vn = String(row.voucher_num || '').trim().toUpperCase();
+        if (vn && vn !== '-' && !knownSet.has(vn)) {
+          missing.add(vn);
+        }
+      });
+      return Array.from(missing);
+    } catch {
+      return [];
+    }
+  },
+
   async getAll(): Promise<DetailedVoucher[]> {
     const localRecords = readLocalVouchers();
     const localMap = new Map(localRecords.map((r) => [r.id, r]));
-    const pendingMap = readPendingSyncMap();
+    const deletedSet = readDeletedSet();
 
     try {
       let { data: vouchersData, error: vErr } = await supabase
@@ -332,19 +684,70 @@ export const DetailedVoucherService = {
       }
 
       if (vErr) {
+        lastSyncError = vErr.message || String(vErr);
         if (isMissingTableError(vErr)) {
           localFallbackActive = true;
-          return localRecords;
         }
-        throw vErr;
-      }
-
-      localFallbackActive = false;
-      if (!vouchersData || vouchersData.length === 0) {
+        localRecords.forEach((r) => {
+          if (!deletedSet.has(r.id)) {
+            markPendingSync(r.id, lastSyncError || 'Cloud fetch failed');
+          }
+        });
         return localRecords;
       }
 
-      const ids = vouchersData.map((v: any) => v.id).filter(Boolean);
+      localFallbackActive = false;
+      const remoteRows = vouchersData || [];
+      const remoteIds = new Set(remoteRows.map((v: any) => v.id).filter(Boolean));
+      remoteRows.forEach((v: any) => clearPendingSync(v.id));
+
+      // Any local record not yet present in Supabase (including older pre-sync records)
+      // should be marked pending and auto-pushed so live app / other devices can see it.
+      const unsyncedLocals = localRecords.filter(
+        (r) => !remoteIds.has(r.id) && !deletedSet.has(r.id)
+      );
+      if (unsyncedLocals.length > 0) {
+        const pendingMapBefore = readPendingSyncMap();
+        unsyncedLocals.forEach((r) => {
+          if (!pendingMapBefore[r.id]) {
+            markPendingSync(r.id, 'Saved locally; syncing to Supabase');
+          }
+        });
+        const syncOutcome = await this.syncPendingToCloud();
+        if (syncOutcome.synced > 0) {
+          // Re-fetch once after auto-push so newly synced rows come straight from Supabase
+          let { data: refreshedRows, error: refErr } = await supabase
+            .from('detailed_vouchers')
+            .select('*')
+            .order('date', { ascending: false })
+            .order('created_at', { ascending: false });
+          if (refErr && isMissingColumnError(refErr)) {
+            const retry = await supabase
+              .from('detailed_vouchers')
+              .select('*')
+              .order('date', { ascending: false });
+            refreshedRows = retry.data;
+            refErr = retry.error;
+          }
+          if (!refErr && refreshedRows) {
+            vouchersData = refreshedRows;
+          }
+        }
+      }
+
+      const finalRemoteRows = vouchersData || [];
+      if (finalRemoteRows.length === 0) {
+        const pendingMapAfter = readPendingSyncMap();
+        const remainingLocals = localRecords.filter(
+          (r) => !deletedSet.has(r.id)
+        );
+        if (remainingLocals.length > 0 && !lastSyncError) {
+          lastSyncError = pendingMapAfter[remainingLocals[0].id] || null;
+        }
+        return remainingLocals;
+      }
+
+      const ids = finalRemoteRows.map((v: any) => v.id).filter(Boolean);
       const mutRows: any[] = [];
       const accRows: any[] = [];
       const trnRows: any[] = [];
@@ -380,7 +783,7 @@ export const DetailedVoucherService = {
       const trnMap = groupByVoucher(trnRows);
       const fltMap = groupByVoucher(fltRows);
 
-      const mapped = vouchersData.map((row: any) =>
+      const mapped = finalRemoteRows.map((row: any) =>
         mapRowToDetailedVoucher(
           row,
           mutMap.get(row.id) || [],
@@ -391,24 +794,27 @@ export const DetailedVoucherService = {
         )
       );
 
-      // Clear pending flag for any record confirmed present in Supabase
-      const remoteIds = new Set(mapped.map((m) => m.id));
+      const confirmedIds = new Set(mapped.map((m) => m.id));
       mapped.forEach((m) => clearPendingSync(m.id));
 
-      // Preserve any locally saved records still pending cloud sync so they never vanish from the table
+      const pendingMapAfter = readPendingSyncMap();
       const pendingLocalRecords = localRecords.filter(
-        (r) => !remoteIds.has(r.id) && Boolean(pendingMap[r.id])
+        (r) =>
+          !confirmedIds.has(r.id) &&
+          !deletedSet.has(r.id) &&
+          Boolean(pendingMapAfter[r.id])
       );
 
       const merged = [...pendingLocalRecords, ...mapped];
       if (pendingLocalRecords.length > 0 && !lastSyncError) {
-        lastSyncError = pendingMap[pendingLocalRecords[0].id] || null;
+        lastSyncError = pendingMapAfter[pendingLocalRecords[0].id] || null;
       }
 
       writeLocalVouchers(merged);
       return merged;
-    } catch (err) {
+    } catch (err: any) {
       console.warn('DetailedVoucherService.getAll fallback:', err);
+      lastSyncError = err?.message || String(err || 'Cloud fetch failed');
       localFallbackActive = true;
       return localRecords;
     }
@@ -903,251 +1309,9 @@ export const DetailedVoucherService = {
     lastSyncError = null;
 
     try {
-      const parentPayloadFull: any = {
-        id: record.id,
-        voucher_no: record.voucherNo,
-        manual_no: record.manualNo || null,
-        booking_ref: record.bookingRef || null,
-        date: record.voucherDate,
-        customer_id: record.customerId || null,
-        vendor_id: record.vendorId || null,
-        brand_name: record.brandName,
-        type_label: record.typeLabel,
-        package_name: record.packageName,
-        package_code: record.packageCode,
-        whatsapp: record.whatsapp,
-        family_head: record.familyHead,
-        status: record.status,
-        special_instructions: record.specialInstructions,
-        terms_json: record.termsList,
-        visa_details: record.visaDetails || null,
-        ticket_details: record.ticketDetails || null,
-        currency: record.currency || Currency.PKR,
-        roe: Number(record.roe) || 1,
-        customer_amount: Number(record.customerAmount) || 0,
-        vendor_amount: Number(record.vendorAmount) || 0,
-        income_account_id: record.incomeAccountId || null,
-        show_rates_on_document: Boolean(record.showRatesOnDocument),
-        audit_log: record.auditLog,
-        created_by: record.createdBy,
-        updated_at: now,
-      };
-
-      const LEGACY_REMOVABLE_KEYS = [
-        'booking_ref',
-        'visa_details',
-        'ticket_details',
-        'currency',
-        'roe',
-        'customer_amount',
-        'vendor_amount',
-        'income_account_id',
-        'show_rates_on_document',
-      ];
-
-      let currentPayload: Record<string, any> = { ...parentPayloadFull };
-      let parentErr: any = null;
-
-      for (let attempt = 0; attempt < 15; attempt++) {
-        const res = await supabase
-          .from('detailed_vouchers')
-          .upsert(currentPayload);
-        parentErr = res.error;
-        if (!parentErr) break;
-        if (!isMissingColumnError(parentErr)) break;
-
-        const missingCol = extractMissingColumnName(parentErr);
-        if (missingCol && missingCol in currentPayload) {
-          const next = { ...currentPayload };
-          delete next[missingCol];
-          currentPayload = next;
-          continue;
-        }
-
-        // If exact column name wasn't parsed, strip all known newer columns once
-        let strippedAny = false;
-        const next = { ...currentPayload };
-        for (const k of LEGACY_REMOVABLE_KEYS) {
-          if (k in next) {
-            delete next[k];
-            strippedAny = true;
-          }
-        }
-        if (!strippedAny) break;
-        currentPayload = next;
-      }
-
-      if (parentErr) {
-        if (isMissingTableError(parentErr)) {
-          localFallbackActive = true;
-          markPendingSync(record.id, parentErr.message || 'Table not created yet');
-          await this.syncLedgerEntries(record, previousVoucherNo);
-          return record;
-        }
-        throw parentErr;
-      }
-
+      await upsertVoucherRecordToCloud(record);
       localFallbackActive = false;
       clearPendingSync(record.id);
-
-      // Replace child tables transactionally for this voucher_id
-      await Promise.all([
-        supabase.from('voucher_mutamers').delete().eq('voucher_id', record.id),
-        supabase.from('voucher_accommodations').delete().eq('voucher_id', record.id),
-        supabase.from('voucher_transports').delete().eq('voucher_id', record.id),
-        supabase.from('voucher_flights').delete().eq('voucher_id', record.id),
-      ]);
-
-      const saveChildSafe = async (
-        table: string,
-        fullRows: any[],
-        legacyMapper: (r: any) => any
-      ) => {
-        if (fullRows.length === 0) return;
-        let rowsToInsert = fullRows;
-        let usedLegacyMapper = false;
-
-        for (let attempt = 0; attempt < 12; attempt++) {
-          const { error } = await supabase.from(table).insert(rowsToInsert);
-          if (!error) return;
-          if (!isMissingColumnError(error)) {
-            console.warn(`Child table ${table} insert error:`, error);
-            return;
-          }
-          const missingCol = extractMissingColumnName(error);
-          if (missingCol && missingCol in rowsToInsert[0]) {
-            rowsToInsert = rowsToInsert.map((r) => {
-              const copy = { ...r };
-              delete copy[missingCol];
-              return copy;
-            });
-            continue;
-          }
-          if (!usedLegacyMapper) {
-            usedLegacyMapper = true;
-            rowsToInsert = fullRows.map(legacyMapper);
-            continue;
-          }
-          return;
-        }
-      };
-
-      await Promise.all([
-        saveChildSafe(
-          'voucher_mutamers',
-          record.mutamers.map((m, idx) => ({
-            voucher_id: record.id,
-            sort_order: idx,
-            passport: m.passportNo.trim().toUpperCase(),
-            name: m.mutamerName.trim(),
-            gender: m.gender,
-            pax_type: m.paxType,
-            bed: m.bed,
-            mofa_no: m.mofaNo,
-            grp_no: m.grpNo,
-            visa_no: m.visaNo,
-            pnr: m.pnr,
-          })),
-          (r) => r
-        ),
-        saveChildSafe(
-          'voucher_accommodations',
-          record.accommodations.map((a, idx) => ({
-            voucher_id: record.id,
-            sort_order: idx,
-            city: a.city,
-            country: a.country || 'Saudi Arabia',
-            hotel: a.hotelName,
-            or_similar: a.orSimilar,
-            view: a.view,
-            meal: a.meal,
-            meals: a.meals || [],
-            conf_no: a.confirmationNo,
-            room_type: a.roomType,
-            num_rooms: a.numRooms ?? 1,
-            adults: a.adults ?? 2,
-            children: a.children ?? 0,
-            check_in_time_note: a.checkInTimeNote || '4:00 PM - 06:00 PM',
-            checkin: a.checkin || null,
-            checkout: a.checkout || null,
-            nights: Number(a.nights) || 0,
-            customer_rate: Number(a.customerRate) || 0,
-            vendor_rate: Number(a.vendorRate ?? a.customerRate) || 0,
-            roe: Number(a.roe) || 1,
-            vendor_id: a.vendorId || null,
-          })),
-          ({
-            country: _c,
-            meals: _m,
-            num_rooms: _nr,
-            adults: _a,
-            children: _ch,
-            check_in_time_note: _cn,
-            customer_rate: _cr,
-            vendor_rate: _vr,
-            roe: _roe,
-            vendor_id: _vi,
-            ...rest
-          }) => rest
-        ),
-        saveChildSafe(
-          'voucher_transports',
-          record.transports.map((t, idx) => ({
-            voucher_id: record.id,
-            sort_order: idx,
-            travel_date: t.travelDate || null,
-            sector: t.sector || '',
-            custom_label: t.customLabel || '',
-            vehicle: t.vehicle || 'Car',
-            num_vehicles: t.numVehicles ?? 1,
-            is_multi_sector: Boolean(t.isMultiSector),
-            sub_sectors: t.subSectors || [],
-            transporter: t.transporter,
-            type: t.transportType,
-            driver_name: t.driverName || '',
-            driver_contact: t.driverContact || '',
-            transport_booked: Boolean(t.transportBooked),
-            confirmed_vendor_name: t.confirmedVendorName || '',
-            description: t.description,
-            customer_rate: Number(t.customerRate) || 0,
-            vendor_rate: Number(t.vendorRate ?? t.customerRate) || 0,
-            roe: Number(t.roe) || 1,
-            vendor_id: t.vendorId || null,
-          })),
-          ({
-            sector: _s,
-            custom_label: _cl,
-            vehicle: _v,
-            num_vehicles: _nv,
-            is_multi_sector: _im,
-            sub_sectors: _ss,
-            driver_name: _dn,
-            driver_contact: _dc,
-            transport_booked: _tb,
-            confirmed_vendor_name: _cv,
-            customer_rate: _cr,
-            vendor_rate: _vr,
-            roe: _roe,
-            vendor_id: _vi,
-            ...rest
-          }) => rest
-        ),
-        saveChildSafe(
-          'voucher_flights',
-          record.flights.map((f, idx) => ({
-            voucher_id: record.id,
-            sort_order: idx,
-            direction: f.direction,
-            flight_no: f.flightNo,
-            airline: f.airline || '',
-            pnr: f.pnr || '',
-            sector: f.sector,
-            dep_datetime: f.depDatetime,
-            arr_datetime: f.arrDatetime,
-          })),
-          ({ airline: _a, pnr: _p, ...rest }) => rest
-        ),
-      ]);
     } catch (err: any) {
       const errMsg = err?.message || String(err || 'Cloud sync failed');
       lastSyncError = errMsg;
@@ -1170,6 +1334,7 @@ export const DetailedVoucherService = {
     const remaining = readLocalVouchers().filter((v) => v.id !== id);
     writeLocalVouchers(remaining);
     clearPendingSync(id);
+    markDeletedId(id);
 
     try {
       if (!targetVoucherNo) {
