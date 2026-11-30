@@ -1,7 +1,8 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { Account, AppConfig, Currency, LedgerEntry, Voucher, VoucherType } from '../types';
+import { Account, AppConfig, Currency, DetailedVoucher, LedgerEntry, Voucher, VoucherType } from '../types';
 import { resolveNights } from './format';
+import { resolveDetailedVoucherLedgerMetrics } from './detailedVoucherLedgerMetrics';
 
 /**
  * Format currency with commas and 2 decimals or 0 decimals
@@ -35,6 +36,7 @@ export interface LedgerPdfExportOptions {
   account: Account;
   entries: LedgerEntry[];
   vouchers: Voucher[];
+  detailedVouchers?: DetailedVoucher[];
   config: AppConfig;
   currency: Currency;
   currentROE: number;
@@ -52,6 +54,7 @@ export const generateSearchableLedgerPdf = ({
   account,
   entries,
   vouchers,
+  detailedVouchers = [],
   config,
   currency,
   currentROE,
@@ -143,9 +146,10 @@ export const generateSearchableLedgerPdf = ({
 
   const tableBody = entries.map((entry, index) => {
     const voucher = vouchers.find(v => v.id === entry.voucherId);
+    const dvMetrics = !voucher ? resolveDetailedVoucherLedgerMetrics(entry, detailedVouchers) : { isDetailedVoucher: false, rate: '-', rooms: '-', nights: '-', roe: '-' };
     const displayVNum = voucher?.voucherNum || entry.voucherNum || '-';
     const displayDescription = getNarrative(entry, voucher);
-    const displayType = voucher?.type || ((entry.description?.includes('Opening') || (entry as any).isOpening) ? 'OP' : '-');
+    const displayType = voucher?.type || ((entry.description?.includes('Opening') || (entry as any).isOpening) ? 'OP' : dvMetrics.isDetailedVoucher ? 'DV' : '-');
     const isOpening = (entry as any).isOpening;
 
     // Rate / Rooms / Nights logic
@@ -234,6 +238,11 @@ export const generateSearchableLedgerPdf = ({
       }
       rooms = String(item?.quantity || '-');
       roeStr = String(voucher?.roe || itemRoe);
+    } else if (dvMetrics.isDetailedVoucher) {
+      rateSar = dvMetrics.rate;
+      rooms = dvMetrics.rooms;
+      nights = dvMetrics.nights;
+      roeStr = dvMetrics.roe;
     } else if (voucher?.roe) {
       roeStr = String(voucher.roe);
     }
@@ -243,10 +252,13 @@ export const generateSearchableLedgerPdf = ({
     let creditAmount = entry.credit || 0;
 
     if (currency === Currency.SAR) {
+      const dvRoeForConv = dvMetrics.isDetailedVoucher && dvMetrics.numericRoe && dvMetrics.numericRoe > 1 ? dvMetrics.numericRoe : undefined;
       if ((entry as any).displayDebit !== undefined) {
         debitAmount = (entry as any).displayDebit;
       } else if (voucher?.roe) {
         debitAmount = debitAmount / voucher.roe;
+      } else if (dvRoeForConv) {
+        debitAmount = debitAmount / dvRoeForConv;
       } else {
         debitAmount = debitAmount / currentROE;
       }
@@ -255,6 +267,8 @@ export const generateSearchableLedgerPdf = ({
         creditAmount = (entry as any).displayCredit;
       } else if (voucher?.roe) {
         creditAmount = creditAmount / voucher.roe;
+      } else if (dvRoeForConv) {
+        creditAmount = creditAmount / dvRoeForConv;
       } else {
         creditAmount = creditAmount / currentROE;
       }

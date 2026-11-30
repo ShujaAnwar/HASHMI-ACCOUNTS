@@ -1,11 +1,13 @@
   import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
-  import { Account, AccountType, Voucher, Currency, AppConfig, VoucherType } from '../types';
-  import { formatCurrency, formatDate, resolveNights } from '../utils/format';
-  import DateInput from './DateInput';
-  import { generateSearchableLedgerPdf, printElementAsVectorPdf } from '../utils/searchablePdfExport';
-  import { AccountingService } from '../services/AccountingService';
-  import { getAccounts, getVouchers, getConfig } from '../services/db';
-  import { supabase } from '../services/supabase';
+import { Account, AccountType, Voucher, Currency, AppConfig, VoucherType, DetailedVoucher } from '../types';
+import { formatCurrency, formatDate, resolveNights } from '../utils/format';
+import DateInput from './DateInput';
+import { generateSearchableLedgerPdf, printElementAsVectorPdf } from '../utils/searchablePdfExport';
+import { AccountingService } from '../services/AccountingService';
+import { DetailedVoucherService } from '../services/DetailedVoucherService';
+import { resolveDetailedVoucherLedgerMetrics } from '../utils/detailedVoucherLedgerMetrics';
+import { getAccounts, getVouchers, getConfig } from '../services/db';
+import { supabase } from '../services/supabase';
 
   interface LedgerProps {
     config: AppConfig;
@@ -28,6 +30,7 @@
     const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
     const [allAccountsForCode, setAllAccountsForCode] = useState<Account[]>([]);
     const [vouchers, setVouchers] = useState<Voucher[]>([]);
+    const [detailedVouchers, setDetailedVouchers] = useState<DetailedVoucher[]>([]);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     const handleBulkDelete = async () => {
@@ -79,6 +82,7 @@
 
     useEffect(() => {
       getVouchers().then(setVouchers);
+      DetailedVoucherService.getAll().then(setDetailedVouchers).catch(console.error);
     }, []);
 
     useEffect(() => {
@@ -101,6 +105,7 @@
     useEffect(() => {
       refreshAccountList();
       getVouchers().then(setVouchers);
+      DetailedVoucherService.getAll().then(setDetailedVouchers).catch(console.error);
     }, [refreshKey, refreshAccountList]);
 
     const generateNextCode = useCallback((targetType?: AccountType) => {
@@ -551,8 +556,10 @@
       let running = 0;
       const fullLedger = sortedLedger.map(entry => {
         const voucher = entry.voucherId ? vouchers.find(v => v.id === entry.voucherId) : undefined;
+        const dvMetrics = !voucher ? resolveDetailedVoucherLedgerMetrics(entry, detailedVouchers) : undefined;
         const isCancelled = entry.voucherStatus === 'VOID' || (voucher?.status === 'VOID');
-        const itemRoe = voucher?.roe || currentROE || 1;
+        const dvRoe = dvMetrics?.isDetailedVoucher && dvMetrics.numericRoe && dvMetrics.numericRoe > 1 ? dvMetrics.numericRoe : undefined;
+        const itemRoe = voucher?.roe || dvRoe || currentROE || 1;
 
         let displayDebit = entry.debit;
         let displayCredit = entry.credit;
@@ -603,7 +610,136 @@
       };
 
       return [openingBalanceRow, ...periodEntries];
-    }, [selectedAccount, fromDate, toDate, viewCurrency, vouchers, currentROE]);
+    }, [selectedAccount, fromDate, toDate, viewCurrency, vouchers, detailedVouchers, currentROE]);
+
+    const getEntryLedgerMetrics = useCallback((entry: any, voucher: Voucher | undefined) => {
+      const dvMetrics = !voucher
+        ? resolveDetailedVoucherLedgerMetrics(entry, detailedVouchers)
+        : { isDetailedVoucher: false, rate: '-', rooms: '-', nights: '-', roe: '-' };
+
+      const displayType = voucher?.type || ((entry.description?.includes('Opening') || (entry as any).isOpening) ? 'OP' : dvMetrics.isDetailedVoucher ? 'DV' : '-');
+      const isReceipt = voucher?.type === VoucherType.RECEIPT || voucher?.type === ('RV' as any) || displayType === 'RV' || entry.voucherNum?.startsWith('RV');
+      const itemRoe = voucher?.roe || currentROE;
+      const isSar = voucher?.currency === Currency.SAR;
+
+      let displayRateSar = '-';
+      let displayRooms = '-';
+      let displayNights = '-';
+      let displayRoe: string | number = '-';
+
+      const descLower = (entry.description || '').toLowerCase();
+      const isAioNonHotel = descLower.includes('transport:') || descLower.includes('visa:') || descLower.includes('ticket:') || descLower.includes('service fee');
+
+      if (isReceipt) {
+        displayRateSar = '-';
+        displayRooms = '-';
+        displayNights = '-';
+        displayRoe = '-';
+      } else if (voucher?.type === VoucherType.HOTEL || (voucher?.type as string) === 'HOTEL') {
+        const item = findMatchingBookingItem(entry, voucher) || voucher.details.items?.[0] || voucher.details;
+        const rateVal = item?.unitRate !== undefined ? Number(item.unitRate) : (voucher.details?.unitRate !== undefined ? Number(voucher.details.unitRate) : undefined);
+        if (rateVal !== undefined && !isNaN(rateVal) && rateVal > 0) {
+          displayRateSar = (isSar ? rateVal : rateVal / (voucher.roe || currentROE || 1)).toLocaleString(undefined, { minimumFractionDigits: 0 });
+        } else if (isSar) {
+          displayRateSar = ((entry.debit + entry.credit) / (voucher?.roe || 1)).toLocaleString(undefined, { minimumFractionDigits: 0 });
+        }
+        displayRooms = item?.numRooms || voucher.details?.numRooms || '-';
+        const resolvedN = resolveNights(item, voucher.details);
+        displayNights = resolvedN > 0 ? String(resolvedN) : '-';
+        displayRoe = voucher?.roe ? voucher.roe : (viewCurrency === Currency.SAR ? ((entry as any).itemRoe || currentROE) : (isSar ? itemRoe : '-'));
+      } else if (voucher?.type === VoucherType.ALL_IN_ONE && (descLower.includes('hotel:') || (!isAioNonHotel && voucher.details?.hotelItems && voucher.details.hotelItems.length > 0))) {
+        const item = findMatchingBookingItem(entry, voucher) || voucher.details?.hotelItems?.[0];
+        if (item && item.unitRate !== undefined && Number(item.unitRate) > 0) {
+          displayRateSar = Number(item.unitRate).toLocaleString(undefined, { minimumFractionDigits: 0 });
+          displayRooms = item.numRooms || '-';
+          const resolvedN = resolveNights(item);
+          displayNights = resolvedN > 0 ? String(resolvedN) : '-';
+        } else if (isSar) {
+          displayRateSar = (voucher?.details?.unitRate || (entry.debit + entry.credit) / (voucher?.roe || 1)).toLocaleString(undefined, { minimumFractionDigits: 0 });
+        }
+        displayRoe = voucher?.roe ? voucher.roe : (viewCurrency === Currency.SAR ? ((entry as any).itemRoe || currentROE) : (isSar ? itemRoe : '-'));
+      } else if (voucher?.type === VoucherType.ALL_IN_ONE && descLower.includes('transport:')) {
+        const item = findMatchingBookingItem(entry, voucher) || voucher.details?.transportItems?.[0];
+        const rateVal = item?.rate !== undefined ? Number(item.rate) : undefined;
+        if (rateVal !== undefined && !isNaN(rateVal) && rateVal > 0) {
+          displayRateSar = rateVal.toLocaleString(undefined, { minimumFractionDigits: 0 });
+        }
+        displayRooms = item?.numVehicles || '1';
+        displayNights = '-';
+        displayRoe = voucher?.roe ? voucher.roe : (viewCurrency === Currency.SAR ? ((entry as any).itemRoe || currentROE) : (isSar ? itemRoe : '-'));
+      } else if (voucher?.type === VoucherType.ALL_IN_ONE && descLower.includes('visa:')) {
+        const item = findMatchingBookingItem(entry, voucher) || voucher.details?.visaItems?.[0];
+        const rateVal = item?.rate !== undefined ? Number(item.rate) : undefined;
+        if (rateVal !== undefined && !isNaN(rateVal) && rateVal > 0) {
+          displayRateSar = (isSar ? rateVal : rateVal / (voucher.roe || currentROE || 1)).toLocaleString(undefined, { minimumFractionDigits: 0 });
+        }
+        displayRooms = item?.quantity || '-';
+        displayNights = '-';
+        displayRoe = voucher?.roe ? voucher.roe : (viewCurrency === Currency.SAR ? ((entry as any).itemRoe || currentROE) : (isSar ? itemRoe : '-'));
+      } else if (voucher?.type === VoucherType.PACKAGE && (descLower.includes('hotel stay') || descLower.includes('makkah hotel') || descLower.includes('madinah hotel'))) {
+        const item = findMatchingBookingItem(entry, voucher);
+        if (item) {
+          const resolvedN = resolveNights(item);
+          displayRooms = item.numRooms || '-';
+          displayNights = resolvedN > 0 ? String(resolvedN) : '-';
+          const costVal = Number(item.cost || 0);
+          const roomsVal = Number(item.numRooms || 1);
+          const nightsVal = resolvedN || 1;
+          if (costVal > 0 && nightsVal > 0 && roomsVal > 0) {
+            displayRateSar = (costVal / (roomsVal * nightsVal)).toLocaleString(undefined, { minimumFractionDigits: 0 });
+          }
+        }
+        displayRoe = voucher?.roe ? voucher.roe : (viewCurrency === Currency.SAR ? ((entry as any).itemRoe || currentROE) : (isSar ? itemRoe : '-'));
+      } else if (voucher?.type === VoucherType.TRANSPORT) {
+        const item = findMatchingBookingItem(entry, voucher) || voucher.details.items?.[0];
+        const rateVal = item?.rate !== undefined ? Number(item.rate) : undefined;
+        if (rateVal !== undefined && !isNaN(rateVal) && rateVal > 0) {
+          displayRateSar = rateVal.toLocaleString(undefined, { minimumFractionDigits: 0 });
+        } else {
+          const amtVal = entry.debit + entry.credit;
+          const roeVal = voucher?.roe || 1;
+          const numV = Number(item?.numVehicles || 1);
+          displayRateSar = (amtVal / roeVal / numV).toLocaleString(undefined, { minimumFractionDigits: 0 });
+        }
+        displayRooms = item?.numVehicles || 1;
+        displayNights = '-';
+        displayRoe = voucher?.roe ? voucher.roe : (viewCurrency === Currency.SAR ? ((entry as any).itemRoe || currentROE) : (isSar ? itemRoe : '-'));
+      } else if (voucher?.type === VoucherType.VISA) {
+        const item = findMatchingBookingItem(entry, voucher) || voucher.details.items?.[0];
+        const rateVal = item?.rate !== undefined ? Number(item.rate) : undefined;
+        if (rateVal !== undefined && !isNaN(rateVal) && rateVal > 0) {
+          displayRateSar = (isSar ? rateVal : rateVal / (voucher.roe || currentROE || 1)).toLocaleString(undefined, { minimumFractionDigits: 0 });
+        } else {
+          const amtVal = entry.debit + entry.credit;
+          const roeVal = voucher?.roe || 1;
+          const qtyVal = Number(item?.quantity || 1);
+          displayRateSar = (amtVal / roeVal / qtyVal).toLocaleString(undefined, { minimumFractionDigits: 0 });
+        }
+        displayRooms = item?.quantity || '-';
+        displayNights = '-';
+        displayRoe = voucher?.roe ? voucher.roe : (viewCurrency === Currency.SAR ? ((entry as any).itemRoe || currentROE) : (isSar ? itemRoe : '-'));
+      } else if (dvMetrics.isDetailedVoucher) {
+        displayRateSar = dvMetrics.rate;
+        displayRooms = dvMetrics.rooms;
+        displayNights = dvMetrics.nights;
+        displayRoe = dvMetrics.roe;
+      } else {
+        if (isSar) {
+          displayRateSar = (voucher?.details?.unitRate || (entry.debit + entry.credit) / (voucher?.roe || 1)).toLocaleString(undefined, { minimumFractionDigits: 0 });
+        }
+        displayRoe = voucher?.roe ? voucher.roe : (viewCurrency === Currency.SAR ? ((entry as any).itemRoe || currentROE) : (isSar ? itemRoe : '-'));
+      }
+
+      return {
+        displayType,
+        isReceipt,
+        displayRateSar,
+        displayRooms,
+        displayNights,
+        displayRoe,
+        dvMetrics,
+      };
+    }, [detailedVouchers, currentROE, viewCurrency]);
 
     const scrollToPos = (position: 'top' | 'middle' | 'bottom') => {
       const mainElem = document.querySelector('main');
@@ -719,6 +855,7 @@
           account: selectedAccount,
           entries: filteredLedgerEntries,
           vouchers,
+          detailedVouchers,
           config,
           currency: viewCurrency,
           currentROE,
@@ -769,6 +906,7 @@
           account: selectedAccount,
           entries: filteredLedgerEntries,
           vouchers,
+          detailedVouchers,
           config,
           currency: viewCurrency,
           currentROE,
@@ -868,7 +1006,7 @@
 
     const totalVisibleDebit = ledgerWithRunningBalance.filter(e => !(e as any).isOpening && !(e as any).isCancelled).reduce((sum, entry) => sum + ((entry as any).displayDebit !== undefined ? (entry as any).displayDebit : entry.debit), 0);
     const totalVisibleCredit = ledgerWithRunningBalance.filter(e => !(e as any).isOpening && !(e as any).isCancelled).reduce((sum, entry) => sum + ((entry as any).displayCredit !== undefined ? (entry as any).displayCredit : entry.credit), 0);
-    const totalTransactions = ledgerWithRunningBalance.filter(e => e.voucherId).length;
+    const totalTransactions = ledgerWithRunningBalance.filter(e => e.voucherId || (!(e as any).isOpening && e.voucherNum)).length;
 
     const renderMobileAccounts = () => (
       <div className="md:hidden space-y-4">
@@ -941,7 +1079,7 @@
       <div className="md:hidden space-y-4">
         {filteredLedgerEntries.map((entry, idx) => {
           const voucher = vouchers.find(v => v.id === entry.voucherId);
-          const displayType = voucher?.type || ((entry.description?.includes('Opening') || (entry as any).isOpening) ? 'OP' : '-');
+          const { displayType, displayRateSar, displayRooms, displayNights, displayRoe } = getEntryLedgerMetrics(entry, voucher);
           const isVisa = voucher?.type === VoucherType.VISA || displayType === 'VV' || entry.voucherNum?.startsWith('VV');
           const highlightClass = (isVisa && entry.voucherNum) 
             ? visaColorsMap[entry.voucherNum] || '' 
@@ -952,6 +1090,7 @@
 
           const isCancelled = (entry as any).isCancelled;
           const isCompleted = isBookingCompleted(entry, voucher);
+          const hasMetrics = displayRateSar !== '-' || displayRooms !== '-' || displayNights !== '-' || displayRoe !== '-';
           return (
             <div 
               key={idx}
@@ -971,6 +1110,9 @@
                 <div className="flex items-center space-x-2 flex-wrap gap-y-1">
                   <span className="text-[9px] font-black text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 px-2 py-0.5 rounded-md">S.No: {idx + 1}</span>
                   <span className="text-[9px] font-black text-slate-400 uppercase tracking-[0.2em]">{formatDate(entry.date)}</span>
+                  {entry.voucherNum && (
+                    <span className="text-[9px] font-black text-slate-500 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md uppercase">{entry.voucherNum}</span>
+                  )}
                   {isCancelled && (
                     <span className="px-1.5 py-0.5 text-[8px] font-black uppercase tracking-widest bg-red-100 text-red-600 rounded-md">CANCELLED</span>
                   )}
@@ -990,9 +1132,30 @@
                 )}
               </div>
               
-              <p className={`text-[11px] font-bold uppercase leading-relaxed mb-4 ${isCancelled ? 'line-through text-red-500/80' : 'text-slate-700 dark:text-slate-300'}`}>
+              <p className={`text-[11px] font-bold uppercase leading-relaxed mb-3 ${isCancelled ? 'line-through text-red-500/80' : 'text-slate-700 dark:text-slate-300'}`}>
                 {getNarrativeForLedger(entry, vouchers.find(v => v.id === entry.voucherId))}
               </p>
+
+              {hasMetrics && (
+                <div className="grid grid-cols-4 gap-2 mb-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-700/50 text-center">
+                  <div>
+                    <span className="block text-[7px] font-black text-slate-400 uppercase tracking-widest">Rate</span>
+                    <span className="text-[10px] font-black text-slate-700 dark:text-slate-200">{displayRateSar}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[7px] font-black text-slate-400 uppercase tracking-widest">Rooms/Qty</span>
+                    <span className="text-[10px] font-black text-slate-700 dark:text-slate-200">{displayRooms}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[7px] font-black text-slate-400 uppercase tracking-widest">Nights</span>
+                    <span className="text-[10px] font-black text-slate-700 dark:text-slate-200">{displayNights}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[7px] font-black text-slate-400 uppercase tracking-widest">ROE</span>
+                    <span className="text-[10px] font-black text-slate-700 dark:text-slate-200">{displayRoe}</span>
+                  </div>
+                </div>
+              )}
               
               <div className="flex justify-between items-end">
                 <div className="space-y-1">
@@ -1417,110 +1580,21 @@
                           const voucher = vouchers.find(v => v.id === entry.voucherId);
                           const displayVNum = voucher?.voucherNum || entry.voucherNum || '-';
                           const displayDescription = getNarrativeForLedger(entry, voucher);
-                          const displayType = voucher?.type || ((entry.description?.includes('Opening') || (entry as any).isOpening) ? 'OP' : (entry.description?.startsWith('[DV]') || entry.description?.startsWith('Margin | [DV]')) ? 'DV' : '-');
-                          
-                          const itemRoe = voucher?.roe || currentROE;
-                          const isSar = voucher?.currency === Currency.SAR;
+                          const {
+                            displayType,
+                            displayRateSar,
+                            displayRooms,
+                            displayNights,
+                            displayRoe,
+                          } = getEntryLedgerMetrics(entry, voucher);
 
                           const isVisa = voucher?.type === VoucherType.VISA || displayType === 'VV' || entry.voucherNum?.startsWith('VV');
-                          const isReceipt = voucher?.type === VoucherType.RECEIPT || voucher?.type === ('RV' as any) || displayType === 'RV' || entry.voucherNum?.startsWith('RV');
                           const highlightClass = (isVisa && entry.voucherNum) 
                             ? visaColorsMap[entry.voucherNum] || '' 
                             : '';
                           const bgClass = highlightClass 
                             ? highlightClass.split(' ').filter(c => c.startsWith('bg-') || c.includes('dark:bg-') || c.startsWith('border-l-')).join(' ') 
                             : '';
-
-                          let displayRateSar = '-';
-                          let displayRooms = '-';
-                          let displayNights = '-';
-
-                          const descLower = (entry.description || '').toLowerCase();
-                          const isAioNonHotel = descLower.includes('transport:') || descLower.includes('visa:') || descLower.includes('ticket:') || descLower.includes('service fee');
-
-                          if (isReceipt) {
-                            displayRateSar = '-';
-                            displayRooms = '-';
-                            displayNights = '-';
-                          } else if (voucher?.type === VoucherType.HOTEL || (voucher?.type as string) === 'HOTEL') {
-                            const item = findMatchingBookingItem(entry, voucher) || voucher.details.items?.[0] || voucher.details;
-                            const rateVal = item?.unitRate !== undefined ? Number(item.unitRate) : (voucher.details?.unitRate !== undefined ? Number(voucher.details.unitRate) : undefined);
-                            if (rateVal !== undefined && !isNaN(rateVal) && rateVal > 0) {
-                              displayRateSar = (isSar ? rateVal : rateVal / (voucher.roe || currentROE || 1)).toLocaleString(undefined, { minimumFractionDigits: 0 });
-                            } else if (isSar) {
-                              displayRateSar = ((entry.debit + entry.credit) / (voucher?.roe || 1)).toLocaleString(undefined, { minimumFractionDigits: 0 });
-                            }
-                            displayRooms = item?.numRooms || voucher.details?.numRooms || '-';
-                            const resolvedN = resolveNights(item, voucher.details);
-                            displayNights = resolvedN > 0 ? String(resolvedN) : '-';
-                          } else if (voucher?.type === VoucherType.ALL_IN_ONE && (descLower.includes('hotel:') || (!isAioNonHotel && voucher.details?.hotelItems && voucher.details.hotelItems.length > 0))) {
-                            const item = findMatchingBookingItem(entry, voucher) || voucher.details?.hotelItems?.[0];
-                            if (item && item.unitRate !== undefined && Number(item.unitRate) > 0) {
-                              displayRateSar = Number(item.unitRate).toLocaleString(undefined, { minimumFractionDigits: 0 });
-                              displayRooms = item.numRooms || '-';
-                              const resolvedN = resolveNights(item);
-                              displayNights = resolvedN > 0 ? String(resolvedN) : '-';
-                            } else if (isSar) {
-                              displayRateSar = (voucher?.details?.unitRate || (entry.debit + entry.credit) / (voucher?.roe || 1)).toLocaleString(undefined, { minimumFractionDigits: 0 });
-                            }
-                          } else if (voucher?.type === VoucherType.ALL_IN_ONE && descLower.includes('transport:')) {
-                            const item = findMatchingBookingItem(entry, voucher) || voucher.details?.transportItems?.[0];
-                            const rateVal = item?.rate !== undefined ? Number(item.rate) : undefined;
-                            if (rateVal !== undefined && !isNaN(rateVal) && rateVal > 0) {
-                              displayRateSar = rateVal.toLocaleString(undefined, { minimumFractionDigits: 0 });
-                            }
-                            displayRooms = item?.numVehicles || '1';
-                            displayNights = '-';
-                          } else if (voucher?.type === VoucherType.ALL_IN_ONE && descLower.includes('visa:')) {
-                            const item = findMatchingBookingItem(entry, voucher) || voucher.details?.visaItems?.[0];
-                            const rateVal = item?.rate !== undefined ? Number(item.rate) : undefined;
-                            if (rateVal !== undefined && !isNaN(rateVal) && rateVal > 0) {
-                              displayRateSar = (isSar ? rateVal : rateVal / (voucher.roe || currentROE || 1)).toLocaleString(undefined, { minimumFractionDigits: 0 });
-                            }
-                            displayRooms = item?.quantity || '-';
-                            displayNights = '-';
-                          } else if (voucher?.type === VoucherType.PACKAGE && (descLower.includes('hotel stay') || descLower.includes('makkah hotel') || descLower.includes('madinah hotel'))) {
-                            const item = findMatchingBookingItem(entry, voucher);
-                            if (item) {
-                              const resolvedN = resolveNights(item);
-                              displayRooms = item.numRooms || '-';
-                              displayNights = resolvedN > 0 ? String(resolvedN) : '-';
-                              const costVal = Number(item.cost || 0);
-                              const roomsVal = Number(item.numRooms || 1);
-                              const nightsVal = resolvedN || 1;
-                              if (costVal > 0 && nightsVal > 0 && roomsVal > 0) {
-                                displayRateSar = (costVal / (roomsVal * nightsVal)).toLocaleString(undefined, { minimumFractionDigits: 0 });
-                              }
-                            }
-                          } else if (voucher?.type === VoucherType.TRANSPORT) {
-                            const item = findMatchingBookingItem(entry, voucher) || voucher.details.items?.[0];
-                            const rateVal = item?.rate !== undefined ? Number(item.rate) : undefined;
-                            if (rateVal !== undefined && !isNaN(rateVal) && rateVal > 0) {
-                              displayRateSar = rateVal.toLocaleString(undefined, { minimumFractionDigits: 0 });
-                            } else {
-                              const amtVal = entry.debit + entry.credit;
-                              const roeVal = voucher?.roe || 1;
-                              const numV = Number(item?.numVehicles || 1);
-                              displayRateSar = (amtVal / roeVal / numV).toLocaleString(undefined, { minimumFractionDigits: 0 });
-                            }
-                            displayRooms = item?.numVehicles || 1;
-                            displayNights = '-';
-                          } else if (voucher?.type === VoucherType.VISA) {
-                            const item = findMatchingBookingItem(entry, voucher) || voucher.details.items?.[0];
-                            const rateVal = item?.rate !== undefined ? Number(item.rate) : undefined;
-                            if (rateVal !== undefined && !isNaN(rateVal) && rateVal > 0) {
-                              displayRateSar = (isSar ? rateVal : rateVal / (voucher.roe || currentROE || 1)).toLocaleString(undefined, { minimumFractionDigits: 0 });
-                            } else {
-                              const amtVal = entry.debit + entry.credit;
-                              const roeVal = voucher?.roe || 1;
-                              const qtyVal = Number(item?.quantity || 1);
-                              displayRateSar = (amtVal / roeVal / qtyVal).toLocaleString(undefined, { minimumFractionDigits: 0 });
-                            }
-                            displayRooms = item?.quantity || '-';
-                            displayNights = '-';
-                          } else if (isSar) {
-                            displayRateSar = (voucher?.details?.unitRate || (entry.debit + entry.credit) / (voucher?.roe || 1)).toLocaleString(undefined, { minimumFractionDigits: 0 });
-                          }
 
                           const isCancelled = (entry as any).isCancelled;
                           const isCompleted = isBookingCompleted(entry, voucher);
@@ -1586,17 +1660,17 @@
                                   )}
                                 </div>
                               </td>
-                               <td className={`px-1 py-2 text-center font-bold ${textCol('text-slate-400')}`}>
+                               <td className={`px-1 py-2 text-center font-bold ${textCol('text-slate-600')}`}>
                                  {displayRateSar}
                                </td>
-                               <td className={`px-1 py-2 text-center font-bold ${textCol('text-slate-400')}`}>
+                               <td className={`px-1 py-2 text-center font-bold ${textCol('text-slate-600')}`}>
                                  {displayRooms}
                                </td>
-                               <td className={`px-1 py-2 text-center font-bold ${textCol('text-slate-400')}`}>
+                               <td className={`px-1 py-2 text-center font-bold ${textCol('text-slate-600')}`}>
                                  {displayNights}
                                </td>
-                               <td className={`px-1 py-2 text-center font-bold ${textCol('text-slate-400')}`}>
-                                 {isReceipt ? '-' : (voucher?.roe ? voucher.roe : (viewCurrency === Currency.SAR ? ((entry as any).itemRoe || currentROE) : (isSar ? itemRoe : '-')))}
+                               <td className={`px-1 py-2 text-center font-bold ${textCol('text-slate-600')}`}>
+                                 {displayRoe}
                                </td>
                                <td className={`px-1 py-2 text-right font-black ${textCol('text-slate-900')}`}>
                                  {((entry as any).displayDebit !== undefined ? (entry as any).displayDebit : entry.debit) > 0 

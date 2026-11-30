@@ -481,8 +481,7 @@ export const DetailedVoucherService = {
           const cPKR = round2(cRate * rooms * nFactor * segRoe);
           const vPKR = round2(vRate * rooms * nFactor * segRoe);
           const targetVendorId = a.vendorId || record.vendorId;
-          const roeNote = segRoe !== 1 ? ` (Rate ${cRate} × ROE ${segRoe})` : '';
-          const desc = `[DV] Hotel: ${headLabel} | ${a.hotelName || a.city || `#${idx + 1}`} | ${rooms} Rm × ${nights} Nts (${formatSlashVoucherDate(a.checkin)}→${formatSlashVoucherDate(a.checkout)})${roeNote}`;
+          const baseHotelDesc = `[DV] Hotel: ${headLabel} | ${a.hotelName || a.city || `#${idx + 1}`} | ${rooms} Rm × ${nights} Nts (${formatSlashVoucherDate(a.checkin)}→${formatSlashVoucherDate(a.checkout)})`;
 
           if (record.customerId && cPKR > 0) {
             postedCustPKR = round2(postedCustPKR + cPKR);
@@ -492,7 +491,7 @@ export const DetailedVoucherService = {
               date: entryDate,
               debit: cPKR,
               credit: 0,
-              description: desc,
+              description: `${baseHotelDesc} | Rate: ${cRate} | ROE: ${segRoe}`,
               voucher_num: record.voucherNo,
             });
           }
@@ -504,7 +503,7 @@ export const DetailedVoucherService = {
               date: entryDate,
               debit: 0,
               credit: vPKR,
-              description: desc,
+              description: `${baseHotelDesc} | Rate: ${vRate} | ROE: ${segRoe}`,
               voucher_num: record.voucherNo,
             });
           }
@@ -514,15 +513,13 @@ export const DetailedVoucherService = {
         if (serviceTotals.visaCustomer > 0 || serviceTotals.visaVendor > 0) {
           const cPKR = serviceTotals.visaCustomer;
           const vPKR = serviceTotals.visaVendor;
+          const cRate = Number(record.visaDetails?.customerRate) || 0;
+          const vRate = Number(record.visaDetails?.vendorRate ?? record.visaDetails?.customerRate) || 0;
           const segRoe = resolveRoe(record.visaDetails?.roe);
           const targetVendorId = record.visaDetails?.vendorId || record.vendorId;
-          const roeNote =
-            segRoe !== 1
-              ? ` (Rate ${Number(record.visaDetails?.customerRate) || 0} × ROE ${segRoe})`
-              : '';
-          const desc = `[DV] Visa: ${headLabel} | ${
+          const baseVisaDesc = `[DV] Visa: ${headLabel} | ${
             record.visaDetails?.visaType || 'Umrah Visa'
-          } × ${serviceTotals.visaQty} Pax${roeNote}`;
+          } × ${serviceTotals.visaQty} Pax`;
 
           if (record.customerId && cPKR > 0) {
             postedCustPKR = round2(postedCustPKR + cPKR);
@@ -532,7 +529,7 @@ export const DetailedVoucherService = {
               date: entryDate,
               debit: cPKR,
               credit: 0,
-              description: desc,
+              description: `${baseVisaDesc} | Rate: ${cRate} | ROE: ${segRoe}`,
               voucher_num: record.voucherNo,
             });
           }
@@ -544,7 +541,7 @@ export const DetailedVoucherService = {
               date: entryDate,
               debit: 0,
               credit: vPKR,
-              description: desc,
+              description: `${baseVisaDesc} | Rate: ${vRate} | ROE: ${segRoe}`,
               voucher_num: record.voucherNo,
             });
           }
@@ -566,10 +563,9 @@ export const DetailedVoucherService = {
             : t.sector === 'CUSTOM'
               ? t.customLabel || 'Custom Route'
               : t.sector || t.transportType || 'Transport';
-          const roeNote = segRoe !== 1 ? ` (Rate ${cRate} × ROE ${segRoe})` : '';
-          const desc = `[DV] Transport: ${headLabel} | ${sectorTitle} (${
+          const baseTransportDesc = `[DV] Transport: ${headLabel} | ${sectorTitle} (${
             t.vehicle || 'Car'
-          } × ${qty})${roeNote}`;
+          } × ${qty})`;
 
           if (record.customerId && cPKR > 0) {
             postedCustPKR = round2(postedCustPKR + cPKR);
@@ -579,7 +575,7 @@ export const DetailedVoucherService = {
               date: entryDate,
               debit: cPKR,
               credit: 0,
-              description: desc,
+              description: `${baseTransportDesc} | Rate: ${cRate} | ROE: ${segRoe}`,
               voucher_num: record.voucherNo,
             });
           }
@@ -591,7 +587,7 @@ export const DetailedVoucherService = {
               date: entryDate,
               debit: 0,
               credit: vPKR,
-              description: desc,
+              description: `${baseTransportDesc} | Rate: ${vRate} | ROE: ${segRoe}`,
               voucher_num: record.voucherNo,
             });
           }
@@ -601,19 +597,16 @@ export const DetailedVoucherService = {
         if (serviceTotals.ticketCustomer > 0 || serviceTotals.ticketVendor > 0) {
           const cPKR = serviceTotals.ticketCustomer;
           const vPKR = serviceTotals.ticketVendor;
-          const segRoe = resolveRoe(record.ticketDetails?.roe);
-          const targetVendorId =
-            record.ticketDetails?.vendorId || record.vendorId;
           const tk = record.ticketDetails;
-          const roeNote =
-            segRoe !== 1
-              ? ` (Rate ${Number(tk?.customerRate) || 0} × ROE ${segRoe})`
-              : '';
-          const desc = `[DV] Ticket: ${headLabel} | ${
+          const cRate = Number(tk?.customerRate) || 0;
+          const vRate = Number(tk?.vendorRate ?? tk?.customerRate) || 0;
+          const segRoe = resolveRoe(tk?.roe);
+          const targetVendorId = tk?.vendorId || record.vendorId;
+          const baseTicketDesc = `[DV] Ticket: ${headLabel} | ${
             tk?.airline || 'Flight'
           }${tk?.sector ? ` | ${tk.sector}` : ''}${
             tk?.pnrOrTicketNo ? ` | PNR: ${tk.pnrOrTicketNo}` : ''
-          } × ${serviceTotals.ticketQty}${roeNote}`;
+          } × ${serviceTotals.ticketQty}`;
 
           if (record.customerId && cPKR > 0) {
             postedCustPKR = round2(postedCustPKR + cPKR);
@@ -623,7 +616,7 @@ export const DetailedVoucherService = {
               date: entryDate,
               debit: cPKR,
               credit: 0,
-              description: desc,
+              description: `${baseTicketDesc} | Rate: ${cRate} | ROE: ${segRoe}`,
               voucher_num: record.voucherNo,
             });
           }
@@ -635,7 +628,7 @@ export const DetailedVoucherService = {
               date: entryDate,
               debit: 0,
               credit: vPKR,
-              description: desc,
+              description: `${baseTicketDesc} | Rate: ${vRate} | ROE: ${segRoe}`,
               voucher_num: record.voucherNo,
             });
           }
