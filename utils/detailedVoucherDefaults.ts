@@ -17,6 +17,7 @@ export const DEFAULT_DETAILED_VOUCHER_URDU_TERMS: string[] = [
 ];
 
 export const DETAILED_VOUCHER_TYPE_LABELS: string[] = [
+  'ALL IN ONE TRAVEL VOUCHER',
   'ONLY ACCOMMODATION',
   'ACCOMMODATION + TRANSPORT',
   'UMRAH PACKAGE',
@@ -30,6 +31,19 @@ export const DETAILED_VOUCHER_CITIES: string[] = [
   'Jeddah',
   'Taif',
   'Riyadh',
+  'Karachi',
+  'Lahore',
+  'Islamabad',
+  'Dubai',
+];
+
+export const DETAILED_VOUCHER_COUNTRIES: string[] = [
+  'Saudi Arabia',
+  'Pakistan',
+  'UAE',
+  'Turkey',
+  'USA',
+  'UK',
 ];
 
 export const DETAILED_VOUCHER_VIEWS: string[] = [
@@ -43,13 +57,15 @@ export const DETAILED_VOUCHER_VIEWS: string[] = [
 
 export const DETAILED_VOUCHER_MEALS: string[] = [
   'RO',
-  'BB',
-  'HB',
-  'FB',
   'Room Only',
+  'BB',
   'Breakfast',
+  'HB',
   'Half Board',
+  'FB',
   'Full Board',
+  'Lunch',
+  'Dinner',
 ];
 
 export const DETAILED_VOUCHER_ROOM_TYPES: string[] = [
@@ -59,16 +75,19 @@ export const DETAILED_VOUCHER_ROOM_TYPES: string[] = [
   'Triple',
   'Quad',
   'Quint',
-  'Suite',
+  'DBL C.V',
   'Executive Suite',
+  'Suite',
 ];
 
 export const DETAILED_VOUCHER_TRANSPORT_TYPES: string[] = [
-  'Self Transport',
   'Company Transport',
+  'Self Transport',
   'Private Car',
-  'Private GMC',
+  'Private H1',
   'Private Hiace',
+  'Private Staria',
+  'Private GMC',
   'Private Coaster',
   'Sharing Bus',
   'Haramain Train',
@@ -80,6 +99,92 @@ export const DETAILED_VOUCHER_TRANSPORTERS: string[] = [
   'HARAMAIN HIGH SPEED RAIL',
   'SAPCO BUS',
   'PRIVATE FLEET',
+];
+
+export const DETAILED_VOUCHER_TRANSPORT_VEHICLES: string[] = [
+  'Car',
+  'H1',
+  'Hiace',
+  'Staria',
+  'GMC',
+  'Coaster',
+  'Bus',
+  'SUV',
+  'Pickup',
+  'Self',
+  'Train',
+  'Other',
+];
+
+export const DETAILED_VOUCHER_TRANSPORT_SECTORS: {
+  label: string;
+  vehicle: string;
+}[] = [
+  { label: 'Makkah → Jeddah', vehicle: 'Car' },
+  { label: 'Makkah → Madinah', vehicle: 'Car' },
+  { label: 'Madinah → Makkah', vehicle: 'Car' },
+  { label: 'Madinah → Jeddah', vehicle: 'Car' },
+  { label: 'Madina Airport to Madina Hotel', vehicle: 'Car' },
+  { label: 'Madinah Airport → Madinah Hotel', vehicle: 'Car' },
+  { label: 'Madinah Hotel → Madinah Airport', vehicle: 'Car' },
+  { label: 'Jeddah Airport → Makkah', vehicle: 'Car' },
+  { label: 'Jeddah Airport → Madinah', vehicle: 'Car' },
+  { label: 'Makkah Hotel → Jeddah Airport', vehicle: 'Car' },
+  { label: 'Ziyarat Makkah', vehicle: 'H1' },
+  { label: 'Ziyarat Madinah', vehicle: 'H1' },
+  { label: 'Ziyaraat e Taif', vehicle: 'H1' },
+];
+
+export const DETAILED_VOUCHER_MULTI_SECTOR_TEMPLATES: {
+  label: string;
+  routes: string[];
+}[] = [
+  {
+    label: 'JED → MAK | MAK → MED | MED → MAK | MAK → JED',
+    routes: ['JED → MAK', 'MAK → MED', 'MED → MAK', 'MAK → JED'],
+  },
+  {
+    label: 'JED → MAK | MAK → MED | MED HTL → MED AIRPORT',
+    routes: ['JED → MAK', 'MAK → MED', 'MED HTL → MED AIRPORT'],
+  },
+  {
+    label: 'JED → MAK | MAK → MED | MED HTL → JED AIRPORT',
+    routes: ['JED → MAK', 'MAK → MED', 'MED HTL → JED AIRPORT'],
+  },
+  {
+    label: 'MED AIRPORT → MED HTL | MED HTL → MAK | MAK → JED',
+    routes: ['MED AIRPORT → MED HTL', 'MED HTL → MAK', 'MAK → JED'],
+  },
+];
+
+export const DETAILED_VOUCHER_VISA_TYPES: string[] = [
+  'Umrah Visa',
+  'Visit Visa',
+  'Tourist E-Visa',
+  'Transit / Stopover Visa',
+  'Work / Business Visa',
+];
+
+export const DETAILED_VOUCHER_VISA_STATUSES: string[] = [
+  'Issued',
+  'Sent to Embassy',
+  'Under Process',
+  'Printed / Ready',
+  'Pending Documents',
+];
+
+export const DETAILED_VOUCHER_AIRLINES: string[] = [
+  'PIA',
+  'SAUDIA',
+  'SERENE AIR',
+  'AIRBLUE',
+  'AIR SIAL',
+  'FLYADEAL',
+  'FLYNAS',
+  'EMIRATES',
+  'QATAR AIRWAYS',
+  'ETIHAD',
+  'GULF AIR',
 ];
 
 export const DETAILED_VOUCHER_FLIGHT_SECTORS: string[] = [
@@ -105,8 +210,7 @@ export const DETAILED_VOUCHER_FLIGHT_SECTORS: string[] = [
   'MED-RUH-ISB',
 ];
 
-export const DETAILED_VOUCHER_MASTER_HOTELS: string[] = [
-  'JIWAR AL MUNAWWARAH HOTEL',
+export const DETAILED_VOUCHER_MAKKAH_HOTELS: string[] = [
   'Anwar Deafah',
   'Nada Deafah',
   'Mira Ajyaad',
@@ -127,6 +231,8 @@ export const DETAILED_VOUCHER_MASTER_HOTELS: string[] = [
   'Asfaar Al Hijjaz 1',
   'Asfaar Al Hijjaz 2',
   'Asfaar Al Hijjaz 3',
+  'Johra Mayassar',
+  'Dorrat Al Khayr',
   'Makkah Clock Tower',
   'Pullman Zamzam Makkah',
   'Swissotel Makkah',
@@ -149,20 +255,44 @@ export const DETAILED_VOUCHER_MASTER_HOTELS: string[] = [
   'Makarem Ajyad',
   'Elaf Ajyad',
   'Emaar Andalusia',
+  'Areej Al Wafa',
+  'Nawarat Shams 3',
+  'Emaar Khalil',
   'Emaar Grand',
-  'Kiswah Tower',
+  'Al Massa Badar',
+  'Yasmeen Al Majd',
+  'Le Meridien Towers',
+  'Saja Makkah',
   'Voco Makkah',
+  'Holiday Inn',
+  'Kiswah Tower',
+  'Hidaya Tower',
+];
+
+export const DETAILED_VOUCHER_MADINAH_HOTELS: string[] = [
+  'JIWAR AL MUNAWWARAH HOTEL',
   'Rose Holiday',
   'Masa Bustan',
   'Gulnar Taiba',
   'Diyar Taiba',
   'Diyar Al Habib',
   'Karam Al Hajjaz',
+  'Karam Al Khair',
   'Erjwan Sada',
+  'Sebal Plus',
   'Al Zahra',
   'Raiz Al Zahra',
+  'Al Madina Star',
+  'Guest Time',
+  'Mona Salam',
+  'Karam Sada',
   'Burj Mawadda',
   'Riyaz Al Madina',
+  'Rua Al Khair',
+  'Jood Al Marjan 1',
+  'Jood Al Marjan 2',
+  'Jood Al Marjan 3',
+  'Marina Golden',
   'Hilton Madina',
   'Al Haram Madina',
   'Anwar Al Madina',
@@ -170,17 +300,23 @@ export const DETAILED_VOUCHER_MASTER_HOTELS: string[] = [
   'Al Aqeeq',
   'Pullman Zamzam Madina',
   'Al Ansar Golden Tulip',
+  'Valley Madina',
   'Saja Al Madina',
   'Dallah Taibah',
   'Rua Al Hijra',
   'Province Al Sham',
   'Grand Plaza Badar Al Maqam',
+  'Ritz Al Madina',
   'Al Muna Kareem',
   'Golden Tulip Zahabi',
   'Mokhtara International',
+  'Andalus Golden',
   'Dar Al Naeem',
   'Zowar International',
+  'Sonabel Al Madina',
   'Arkan Al Manar',
+  'Qasar Al Ansar Golden Tulip',
+  'Golden Tulip Shufra',
   'Anwar Al Madinah Movenpick',
   'Concorde Dar Al Khair',
   'Emaar Elite Madinah',
@@ -188,11 +324,26 @@ export const DETAILED_VOUCHER_MASTER_HOTELS: string[] = [
   'Frontel Al Harithia',
   'Taiba Front & Suites',
   'Maden Madinah',
+  'Madinah Hilton',
+  'Sofitel Shad Al Madinah',
   'Grand Plaza Madinah',
   'Dar Al Eiman Al Haram',
-  'Odst Al Madinah',
+  'Oberoi',
+  'Safwat Al Madinah',
   'Ruve Al Madinah',
+  'Artal International',
+  'Odst Al Madinah',
+  'Waqf Outhman',
+  'Verta Al Madinah',
+  'Jawhrat Al Rasheed',
+  'Plaza Inn Ohud',
   'Valy Madinah',
+  'Sky View',
+];
+
+export const DETAILED_VOUCHER_MASTER_HOTELS: string[] = [
+  ...DETAILED_VOUCHER_MADINAH_HOTELS,
+  ...DETAILED_VOUCHER_MAKKAH_HOTELS,
 ];
 
 export const calculateDetailedNights = (checkin?: string, checkout?: string): number => {
@@ -200,8 +351,7 @@ export const calculateDetailedNights = (checkin?: string, checkout?: string): nu
   const start = new Date(`${checkin.split('T')[0]}T00:00:00`);
   const end = new Date(`${checkout.split('T')[0]}T00:00:00`);
   if (isNaN(start.getTime()) || isNaN(end.getTime())) return 0;
-  const diffDays = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
-  return diffDays;
+  return Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
 };
 
 export const isValidPassportFormat = (passport?: string): boolean => {
@@ -272,7 +422,7 @@ export const formatFlightDateTimeLabel = (dtStr?: string): string => {
   return `${day}-${mon} ${hh}:${min}`;
 };
 
-export const DETAILED_VOUCHER_SQL_SCHEMA = `-- DETAILED ACCOMMODATION VOUCHER MODULE (STANDALONE TABLES)
+export const DETAILED_VOUCHER_SQL_SCHEMA = `-- DETAILED ACCOMMODATION VOUCHER MODULE (ALL-IN-ONE TABLES)
 ALTER TABLE public.app_config
   ADD COLUMN IF NOT EXISTS detailed_voucher_prefix TEXT DEFAULT 'UB-',
   ADD COLUMN IF NOT EXISTS detailed_voucher_urdu_terms JSONB DEFAULT '[]';
@@ -281,11 +431,12 @@ CREATE TABLE IF NOT EXISTS public.detailed_vouchers (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   voucher_no TEXT UNIQUE NOT NULL,
   manual_no TEXT,
+  booking_ref TEXT,
   date DATE NOT NULL DEFAULT CURRENT_DATE,
   customer_id UUID REFERENCES public.accounts(id),
   vendor_id UUID REFERENCES public.accounts(id),
   brand_name TEXT,
-  type_label TEXT DEFAULT 'ONLY ACCOMMODATION',
+  type_label TEXT DEFAULT 'ALL IN ONE TRAVEL VOUCHER',
   package_name TEXT,
   package_code TEXT,
   whatsapp TEXT,
@@ -293,11 +444,18 @@ CREATE TABLE IF NOT EXISTS public.detailed_vouchers (
   status TEXT DEFAULT 'Draft',
   special_instructions TEXT,
   terms_json JSONB DEFAULT '[]',
+  visa_details JSONB,
+  ticket_details JSONB,
   audit_log JSONB DEFAULT '[]',
   created_by TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE public.detailed_vouchers
+  ADD COLUMN IF NOT EXISTS booking_ref TEXT,
+  ADD COLUMN IF NOT EXISTS visa_details JSONB,
+  ADD COLUMN IF NOT EXISTS ticket_details JSONB;
 
 CREATE TABLE IF NOT EXISTS public.voucher_mutamers (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -319,26 +477,62 @@ CREATE TABLE IF NOT EXISTS public.voucher_accommodations (
   voucher_id UUID NOT NULL REFERENCES public.detailed_vouchers(id) ON DELETE CASCADE,
   sort_order INTEGER DEFAULT 0,
   city TEXT,
+  country TEXT,
   hotel TEXT,
   or_similar BOOLEAN DEFAULT FALSE,
   view TEXT,
   meal TEXT,
+  meals JSONB DEFAULT '[]',
   conf_no TEXT,
   room_type TEXT,
+  num_rooms INTEGER DEFAULT 1,
+  adults INTEGER DEFAULT 2,
+  children INTEGER DEFAULT 0,
+  check_in_time_note TEXT DEFAULT '4:00 PM - 06:00 PM',
   checkin DATE,
   checkout DATE,
   nights INTEGER DEFAULT 0
 );
+
+ALTER TABLE public.voucher_accommodations
+  ADD COLUMN IF NOT EXISTS country TEXT,
+  ADD COLUMN IF NOT EXISTS meals JSONB DEFAULT '[]',
+  ADD COLUMN IF NOT EXISTS num_rooms INTEGER DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS adults INTEGER DEFAULT 2,
+  ADD COLUMN IF NOT EXISTS children INTEGER DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS check_in_time_note TEXT DEFAULT '4:00 PM - 06:00 PM';
 
 CREATE TABLE IF NOT EXISTS public.voucher_transports (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   voucher_id UUID NOT NULL REFERENCES public.detailed_vouchers(id) ON DELETE CASCADE,
   sort_order INTEGER DEFAULT 0,
   travel_date DATE,
+  sector TEXT,
+  custom_label TEXT,
+  vehicle TEXT,
+  num_vehicles INTEGER DEFAULT 1,
+  is_multi_sector BOOLEAN DEFAULT FALSE,
+  sub_sectors JSONB DEFAULT '[]',
   transporter TEXT,
   type TEXT,
+  driver_name TEXT,
+  driver_contact TEXT,
+  transport_booked BOOLEAN DEFAULT FALSE,
+  confirmed_vendor_name TEXT,
   description TEXT
 );
+
+ALTER TABLE public.voucher_transports
+  ADD COLUMN IF NOT EXISTS sector TEXT,
+  ADD COLUMN IF NOT EXISTS custom_label TEXT,
+  ADD COLUMN IF NOT EXISTS vehicle TEXT,
+  ADD COLUMN IF NOT EXISTS num_vehicles INTEGER DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS is_multi_sector BOOLEAN DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS sub_sectors JSONB DEFAULT '[]',
+  ADD COLUMN IF NOT EXISTS driver_name TEXT,
+  ADD COLUMN IF NOT EXISTS driver_contact TEXT,
+  ADD COLUMN IF NOT EXISTS transport_booked BOOLEAN DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS confirmed_vendor_name TEXT;
 
 CREATE TABLE IF NOT EXISTS public.voucher_flights (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -346,10 +540,16 @@ CREATE TABLE IF NOT EXISTS public.voucher_flights (
   sort_order INTEGER DEFAULT 0,
   direction TEXT NOT NULL DEFAULT 'departure',
   flight_no TEXT,
+  airline TEXT,
+  pnr TEXT,
   sector TEXT,
   dep_datetime TEXT,
   arr_datetime TEXT
 );
+
+ALTER TABLE public.voucher_flights
+  ADD COLUMN IF NOT EXISTS airline TEXT,
+  ADD COLUMN IF NOT EXISTS pnr TEXT;
 
 ALTER TABLE public.detailed_vouchers DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.voucher_mutamers DISABLE ROW LEVEL SECURITY;

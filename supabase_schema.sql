@@ -196,7 +196,7 @@
         WHEN duplicate_object THEN NULL;
     END $$;
 
-    -- 12. DETAILED ACCOMMODATION VOUCHER MODULE (STANDALONE TABLES)
+    -- 12. DETAILED ACCOMMODATION VOUCHER MODULE (ALL-IN-ONE TABLES)
     ALTER TABLE public.app_config
       ADD COLUMN IF NOT EXISTS detailed_voucher_prefix TEXT DEFAULT 'UB-',
       ADD COLUMN IF NOT EXISTS detailed_voucher_urdu_terms JSONB DEFAULT '[]';
@@ -205,11 +205,12 @@
       id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
       voucher_no TEXT UNIQUE NOT NULL,
       manual_no TEXT,
+      booking_ref TEXT,
       date DATE NOT NULL DEFAULT CURRENT_DATE,
       customer_id UUID REFERENCES public.accounts(id),
       vendor_id UUID REFERENCES public.accounts(id),
       brand_name TEXT,
-      type_label TEXT DEFAULT 'ONLY ACCOMMODATION',
+      type_label TEXT DEFAULT 'ALL IN ONE TRAVEL VOUCHER',
       package_name TEXT,
       package_code TEXT,
       whatsapp TEXT,
@@ -217,11 +218,18 @@
       status TEXT DEFAULT 'Draft',
       special_instructions TEXT,
       terms_json JSONB DEFAULT '[]',
+      visa_details JSONB,
+      ticket_details JSONB,
       audit_log JSONB DEFAULT '[]',
       created_by TEXT,
       created_at TIMESTAMPTZ DEFAULT NOW(),
       updated_at TIMESTAMPTZ DEFAULT NOW()
     );
+
+    ALTER TABLE public.detailed_vouchers
+      ADD COLUMN IF NOT EXISTS booking_ref TEXT,
+      ADD COLUMN IF NOT EXISTS visa_details JSONB,
+      ADD COLUMN IF NOT EXISTS ticket_details JSONB;
 
     CREATE TABLE IF NOT EXISTS public.voucher_mutamers (
       id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -243,26 +251,62 @@
       voucher_id UUID NOT NULL REFERENCES public.detailed_vouchers(id) ON DELETE CASCADE,
       sort_order INTEGER DEFAULT 0,
       city TEXT,
+      country TEXT,
       hotel TEXT,
       or_similar BOOLEAN DEFAULT FALSE,
       view TEXT,
       meal TEXT,
+      meals JSONB DEFAULT '[]',
       conf_no TEXT,
       room_type TEXT,
+      num_rooms INTEGER DEFAULT 1,
+      adults INTEGER DEFAULT 2,
+      children INTEGER DEFAULT 0,
+      check_in_time_note TEXT DEFAULT '4:00 PM - 06:00 PM',
       checkin DATE,
       checkout DATE,
       nights INTEGER DEFAULT 0
     );
+
+    ALTER TABLE public.voucher_accommodations
+      ADD COLUMN IF NOT EXISTS country TEXT,
+      ADD COLUMN IF NOT EXISTS meals JSONB DEFAULT '[]',
+      ADD COLUMN IF NOT EXISTS num_rooms INTEGER DEFAULT 1,
+      ADD COLUMN IF NOT EXISTS adults INTEGER DEFAULT 2,
+      ADD COLUMN IF NOT EXISTS children INTEGER DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS check_in_time_note TEXT DEFAULT '4:00 PM - 06:00 PM';
 
     CREATE TABLE IF NOT EXISTS public.voucher_transports (
       id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
       voucher_id UUID NOT NULL REFERENCES public.detailed_vouchers(id) ON DELETE CASCADE,
       sort_order INTEGER DEFAULT 0,
       travel_date DATE,
+      sector TEXT,
+      custom_label TEXT,
+      vehicle TEXT,
+      num_vehicles INTEGER DEFAULT 1,
+      is_multi_sector BOOLEAN DEFAULT FALSE,
+      sub_sectors JSONB DEFAULT '[]',
       transporter TEXT,
       type TEXT,
+      driver_name TEXT,
+      driver_contact TEXT,
+      transport_booked BOOLEAN DEFAULT FALSE,
+      confirmed_vendor_name TEXT,
       description TEXT
     );
+
+    ALTER TABLE public.voucher_transports
+      ADD COLUMN IF NOT EXISTS sector TEXT,
+      ADD COLUMN IF NOT EXISTS custom_label TEXT,
+      ADD COLUMN IF NOT EXISTS vehicle TEXT,
+      ADD COLUMN IF NOT EXISTS num_vehicles INTEGER DEFAULT 1,
+      ADD COLUMN IF NOT EXISTS is_multi_sector BOOLEAN DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS sub_sectors JSONB DEFAULT '[]',
+      ADD COLUMN IF NOT EXISTS driver_name TEXT,
+      ADD COLUMN IF NOT EXISTS driver_contact TEXT,
+      ADD COLUMN IF NOT EXISTS transport_booked BOOLEAN DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS confirmed_vendor_name TEXT;
 
     CREATE TABLE IF NOT EXISTS public.voucher_flights (
       id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -270,10 +314,16 @@
       sort_order INTEGER DEFAULT 0,
       direction TEXT NOT NULL DEFAULT 'departure',
       flight_no TEXT,
+      airline TEXT,
+      pnr TEXT,
       sector TEXT,
       dep_datetime TEXT,
       arr_datetime TEXT
     );
+
+    ALTER TABLE public.voucher_flights
+      ADD COLUMN IF NOT EXISTS airline TEXT,
+      ADD COLUMN IF NOT EXISTS pnr TEXT;
 
     ALTER TABLE public.detailed_vouchers DISABLE ROW LEVEL SECURITY;
     ALTER TABLE public.voucher_mutamers DISABLE ROW LEVEL SECURITY;
@@ -288,5 +338,5 @@
     GRANT ALL ON public.voucher_flights TO anon, authenticated, service_role;
 
     -- 13. CRITICAL: FORCE SCHEMA CACHE RELOAD
-    -- TIMESTAMP: 2026-11-29 06:30:00
+    -- TIMESTAMP: 2026-11-30 07:00:00
     NOTIFY pgrst, 'reload schema';

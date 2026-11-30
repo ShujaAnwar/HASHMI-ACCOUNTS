@@ -63,12 +63,6 @@
         .dv-sheet table {
             border-collapse: collapse;
         }
-        .dv-sheet thead {
-            display: table-header-group;
-        }
-        .dv-sheet tfoot {
-            display: table-footer-group;
-        }
         .dv-sheet tr,
         .dv-avoid-break {
             page-break-inside: avoid;
@@ -143,16 +137,12 @@
             .dv-sheet {
               width: 210mm !important;
               max-width: 100% !important;
+              min-height: auto !important;
+              padding: 8mm 10mm !important;
               margin: 0 auto !important;
               box-shadow: none !important;
               border: none !important;
               background: white !important;
-            }
-            .dv-print-repeat-header {
-              display: table-header-group !important;
-            }
-            .dv-print-repeat-footer {
-              display: table-footer-group !important;
             }
         }
 

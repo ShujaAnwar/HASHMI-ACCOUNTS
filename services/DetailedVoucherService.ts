@@ -29,6 +29,13 @@ const isMissingTableError = (err: any): boolean => {
   );
 };
 
+const isMissingColumnError = (err: any): boolean => {
+  if (!err) return false;
+  const code = String(err.code || '').toUpperCase();
+  const msg = String(err.message || '').toLowerCase();
+  return code === '42703' || code === 'PGRST204' || msg.includes('column');
+};
+
 const generateUuid = (): string => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -66,7 +73,8 @@ const mapRowToDetailedVoucher = (
   mutamers: any[] = [],
   accommodations: any[] = [],
   transports: any[] = [],
-  flights: any[] = []
+  flights: any[] = [],
+  localFallbackRecord?: DetailedVoucher
 ): DetailedVoucher => {
   const sortByOrder = (a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0);
 
@@ -74,11 +82,12 @@ const mapRowToDetailedVoucher = (
     id: row.id,
     voucherNo: row.voucher_no,
     manualNo: row.manual_no || '',
+    bookingRef: row.booking_ref || localFallbackRecord?.bookingRef || '',
     voucherDate: row.date || new Date().toISOString().split('T')[0],
     customerId: row.customer_id || '',
     vendorId: row.vendor_id || '',
     brandName: row.brand_name || '',
-    typeLabel: row.type_label || 'ONLY ACCOMMODATION',
+    typeLabel: row.type_label || 'ALL IN ONE TRAVEL VOUCHER',
     packageName: row.package_name || '',
     packageCode: row.package_code || '',
     whatsapp: row.whatsapp || '',
@@ -89,6 +98,8 @@ const mapRowToDetailedVoucher = (
       Array.isArray(row.terms_json) && row.terms_json.length > 0
         ? row.terms_json
         : DEFAULT_DETAILED_VOUCHER_URDU_TERMS,
+    visaDetails: row.visa_details || localFallbackRecord?.visaDetails,
+    ticketDetails: row.ticket_details || localFallbackRecord?.ticketDetails,
     auditLog: Array.isArray(row.audit_log) ? row.audit_log : [],
     createdBy: row.created_by || '',
     createdAt: row.created_at,
@@ -109,38 +120,77 @@ const mapRowToDetailedVoucher = (
       })
     ),
     accommodations: accommodations.sort(sortByOrder).map(
-      (a): DetailedVoucherAccommodation => ({
-        id: a.id || generateUuid(),
-        city: a.city || 'Makkah',
-        hotelName: a.hotel || '',
-        orSimilar: Boolean(a.or_similar),
-        view: a.view || 'Standard',
-        meal: a.meal || 'RO',
-        confirmationNo: a.conf_no || '',
-        roomType: a.room_type || 'Sharing (Gender)',
-        checkin: a.checkin || '',
-        checkout: a.checkout || '',
-        nights: Number(a.nights) || 0,
-      })
+      (a, idx): DetailedVoucherAccommodation => {
+        const localMatch = localFallbackRecord?.accommodations?.[idx];
+        return {
+          id: a.id || generateUuid(),
+          city: a.city || 'Makkah',
+          country: a.country || localMatch?.country || 'Saudi Arabia',
+          hotelName: a.hotel || '',
+          orSimilar: Boolean(a.or_similar),
+          view: a.view || 'Standard',
+          meal: a.meal || 'RO',
+          meals: Array.isArray(a.meals) ? a.meals : localMatch?.meals || [],
+          confirmationNo: a.conf_no || '',
+          roomType: a.room_type || 'Sharing (Gender)',
+          numRooms: a.num_rooms ?? localMatch?.numRooms ?? 1,
+          adults: a.adults ?? localMatch?.adults ?? 2,
+          children: a.children ?? localMatch?.children ?? 0,
+          checkInTimeNote:
+            a.check_in_time_note ||
+            localMatch?.checkInTimeNote ||
+            '4:00 PM - 06:00 PM',
+          checkin: a.checkin || '',
+          checkout: a.checkout || '',
+          nights: Number(a.nights) || 0,
+        };
+      }
     ),
     transports: transports.sort(sortByOrder).map(
-      (t): DetailedVoucherTransport => ({
-        id: t.id || generateUuid(),
-        travelDate: t.travel_date || '',
-        transporter: t.transporter || 'COMPANY TRANSPORT',
-        transportType: t.type || 'Self Transport',
-        description: t.description || '',
-      })
+      (t, idx): DetailedVoucherTransport => {
+        const localMatch = localFallbackRecord?.transports?.[idx];
+        return {
+          id: t.id || generateUuid(),
+          travelDate: t.travel_date || '',
+          sector: t.sector || localMatch?.sector || '',
+          customLabel: t.custom_label || localMatch?.customLabel || '',
+          vehicle: t.vehicle || localMatch?.vehicle || 'Car',
+          numVehicles: t.num_vehicles ?? localMatch?.numVehicles ?? 1,
+          isMultiSector:
+            t.is_multi_sector !== undefined
+              ? Boolean(t.is_multi_sector)
+              : Boolean(localMatch?.isMultiSector),
+          subSectors: Array.isArray(t.sub_sectors)
+            ? t.sub_sectors
+            : localMatch?.subSectors || [],
+          transporter: t.transporter || 'COMPANY TRANSPORT',
+          transportType: t.type || 'Company Transport',
+          driverName: t.driver_name || localMatch?.driverName || '',
+          driverContact: t.driver_contact || localMatch?.driverContact || '',
+          transportBooked:
+            t.transport_booked !== undefined
+              ? Boolean(t.transport_booked)
+              : Boolean(localMatch?.transportBooked),
+          confirmedVendorName:
+            t.confirmed_vendor_name || localMatch?.confirmedVendorName || '',
+          description: t.description || '',
+        };
+      }
     ),
     flights: flights.sort(sortByOrder).map(
-      (f): DetailedVoucherFlight => ({
-        id: f.id || generateUuid(),
-        direction: f.direction === 'arrival' ? 'arrival' : 'departure',
-        flightNo: f.flight_no || '',
-        sector: f.sector || '',
-        depDatetime: f.dep_datetime || '',
-        arrDatetime: f.arr_datetime || '',
-      })
+      (f, idx): DetailedVoucherFlight => {
+        const localMatch = localFallbackRecord?.flights?.[idx];
+        return {
+          id: f.id || generateUuid(),
+          direction: f.direction === 'arrival' ? 'arrival' : 'departure',
+          flightNo: f.flight_no || '',
+          airline: f.airline || localMatch?.airline || '',
+          pnr: f.pnr || localMatch?.pnr || '',
+          sector: f.sector || '',
+          depDatetime: f.dep_datetime || '',
+          arrDatetime: f.arr_datetime || '',
+        };
+      }
     ),
   };
 };
@@ -162,6 +212,9 @@ export const DetailedVoucherService = {
   },
 
   async getAll(): Promise<DetailedVoucher[]> {
+    const localRecords = readLocalVouchers();
+    const localMap = new Map(localRecords.map((r) => [r.id, r]));
+
     try {
       const { data: vouchersData, error: vErr } = await supabase
         .from('detailed_vouchers')
@@ -172,14 +225,14 @@ export const DetailedVoucherService = {
       if (vErr) {
         if (isMissingTableError(vErr)) {
           localFallbackActive = true;
-          return readLocalVouchers();
+          return localRecords;
         }
         throw vErr;
       }
 
       localFallbackActive = false;
       if (!vouchersData || vouchersData.length === 0) {
-        return readLocalVouchers();
+        return localRecords;
       }
 
       const ids = vouchersData.map((v: any) => v.id);
@@ -211,7 +264,8 @@ export const DetailedVoucherService = {
           mutMap.get(row.id) || [],
           accMap.get(row.id) || [],
           trnMap.get(row.id) || [],
-          fltMap.get(row.id) || []
+          fltMap.get(row.id) || [],
+          localMap.get(row.id)
         )
       );
 
@@ -220,13 +274,20 @@ export const DetailedVoucherService = {
     } catch (err) {
       console.warn('DetailedVoucherService.getAll fallback:', err);
       localFallbackActive = true;
-      return readLocalVouchers();
+      return localRecords;
     }
   },
 
   async getByIdOrNo(idOrNo: string): Promise<DetailedVoucher | null> {
     if (!idOrNo) return null;
     const cleanTarget = decodeURIComponent(idOrNo).trim();
+    const local = readLocalVouchers();
+    const localMatch =
+      local.find(
+        (v) =>
+          v.id.toLowerCase() === cleanTarget.toLowerCase() ||
+          v.voucherNo.toLowerCase() === cleanTarget.toLowerCase()
+      ) || undefined;
 
     try {
       const isUuid =
@@ -258,21 +319,15 @@ export const DetailedVoucherService = {
           mutRes.data || [],
           accRes.data || [],
           trnRes.data || [],
-          fltRes.data || []
+          fltRes.data || [],
+          localMatch
         );
       }
     } catch {
       // Fallback to localStorage below
     }
 
-    const local = readLocalVouchers();
-    return (
-      local.find(
-        (v) =>
-          v.id.toLowerCase() === cleanTarget.toLowerCase() ||
-          v.voucherNo.toLowerCase() === cleanTarget.toLowerCase()
-      ) || null
-    );
+    return localMatch || null;
   },
 
   async generateNextVoucherNo(prefixInput?: string): Promise<string> {
@@ -348,10 +403,11 @@ export const DetailedVoucherService = {
     writeLocalVouchers([record, ...existingLocal]);
 
     try {
-      const { error: parentErr } = await supabase.from('detailed_vouchers').upsert({
+      const parentPayloadFull: any = {
         id: record.id,
         voucher_no: record.voucherNo,
         manual_no: record.manualNo || null,
+        booking_ref: record.bookingRef || null,
         date: record.voucherDate,
         customer_id: record.customerId || null,
         vendor_id: record.vendorId || null,
@@ -364,10 +420,26 @@ export const DetailedVoucherService = {
         status: record.status,
         special_instructions: record.specialInstructions,
         terms_json: record.termsList,
+        visa_details: record.visaDetails || null,
+        ticket_details: record.ticketDetails || null,
         audit_log: record.auditLog,
         created_by: record.createdBy,
         updated_at: now,
-      });
+      };
+
+      let { error: parentErr } = await supabase
+        .from('detailed_vouchers')
+        .upsert(parentPayloadFull);
+
+      if (parentErr && isMissingColumnError(parentErr)) {
+        // Fallback if database hasn't run new ALTER TABLE columns yet
+        const legacyParent = { ...parentPayloadFull };
+        delete legacyParent.booking_ref;
+        delete legacyParent.visa_details;
+        delete legacyParent.ticket_details;
+        const retryParent = await supabase.from('detailed_vouchers').upsert(legacyParent);
+        parentErr = retryParent.error;
+      }
 
       if (parentErr) {
         if (isMissingTableError(parentErr)) {
@@ -387,81 +459,118 @@ export const DetailedVoucherService = {
         supabase.from('voucher_flights').delete().eq('voucher_id', record.id),
       ]);
 
-      const childInserts: PromiseLike<any>[] = [];
+      const saveChildSafe = async (
+        table: string,
+        fullRows: any[],
+        legacyMapper: (r: any) => any
+      ) => {
+        if (fullRows.length === 0) return;
+        const { error } = await supabase.from(table).insert(fullRows);
+        if (error && isMissingColumnError(error)) {
+          await supabase.from(table).insert(fullRows.map(legacyMapper));
+        }
+      };
 
-      if (record.mutamers.length > 0) {
-        childInserts.push(
-          supabase.from('voucher_mutamers').insert(
-            record.mutamers.map((m, idx) => ({
-              voucher_id: record.id,
-              sort_order: idx,
-              passport: m.passportNo.trim().toUpperCase(),
-              name: m.mutamerName.trim(),
-              gender: m.gender,
-              pax_type: m.paxType,
-              bed: m.bed,
-              mofa_no: m.mofaNo,
-              grp_no: m.grpNo,
-              visa_no: m.visaNo,
-              pnr: m.pnr,
-            }))
-          )
-        );
-      }
-
-      if (record.accommodations.length > 0) {
-        childInserts.push(
-          supabase.from('voucher_accommodations').insert(
-            record.accommodations.map((a, idx) => ({
-              voucher_id: record.id,
-              sort_order: idx,
-              city: a.city,
-              hotel: a.hotelName,
-              or_similar: a.orSimilar,
-              view: a.view,
-              meal: a.meal,
-              conf_no: a.confirmationNo,
-              room_type: a.roomType,
-              checkin: a.checkin || null,
-              checkout: a.checkout || null,
-              nights: Number(a.nights) || 0,
-            }))
-          )
-        );
-      }
-
-      if (record.transports.length > 0) {
-        childInserts.push(
-          supabase.from('voucher_transports').insert(
-            record.transports.map((t, idx) => ({
-              voucher_id: record.id,
-              sort_order: idx,
-              travel_date: t.travelDate || null,
-              transporter: t.transporter,
-              type: t.transportType,
-              description: t.description,
-            }))
-          )
-        );
-      }
-
-      if (record.flights.length > 0) {
-        childInserts.push(
-          supabase.from('voucher_flights').insert(
-            record.flights.map((f, idx) => ({
-              voucher_id: record.id,
-              sort_order: idx,
-              direction: f.direction,
-              flight_no: f.flightNo,
-              sector: f.sector,
-              dep_datetime: f.depDatetime,
-              arr_datetime: f.arrDatetime,
-            }))
-          )
-        );
-      }
-
-      await Promise.all(childInserts);
+      await Promise.all([
+        saveChildSafe(
+          'voucher_mutamers',
+          record.mutamers.map((m, idx) => ({
+            voucher_id: record.id,
+            sort_order: idx,
+            passport: m.passportNo.trim().toUpperCase(),
+            name: m.mutamerName.trim(),
+            gender: m.gender,
+            pax_type: m.paxType,
+            bed: m.bed,
+            mofa_no: m.mofaNo,
+            grp_no: m.grpNo,
+            visa_no: m.visaNo,
+            pnr: m.pnr,
+          })),
+          (r) => r
+        ),
+        saveChildSafe(
+          'voucher_accommodations',
+          record.accommodations.map((a, idx) => ({
+            voucher_id: record.id,
+            sort_order: idx,
+            city: a.city,
+            country: a.country || 'Saudi Arabia',
+            hotel: a.hotelName,
+            or_similar: a.orSimilar,
+            view: a.view,
+            meal: a.meal,
+            meals: a.meals || [],
+            conf_no: a.confirmationNo,
+            room_type: a.roomType,
+            num_rooms: a.numRooms ?? 1,
+            adults: a.adults ?? 2,
+            children: a.children ?? 0,
+            check_in_time_note: a.checkInTimeNote || '4:00 PM - 06:00 PM',
+            checkin: a.checkin || null,
+            checkout: a.checkout || null,
+            nights: Number(a.nights) || 0,
+          })),
+          ({
+            country: _c,
+            meals: _m,
+            num_rooms: _nr,
+            adults: _a,
+            children: _ch,
+            check_in_time_note: _cn,
+            ...rest
+          }) => rest
+        ),
+        saveChildSafe(
+          'voucher_transports',
+          record.transports.map((t, idx) => ({
+            voucher_id: record.id,
+            sort_order: idx,
+            travel_date: t.travelDate || null,
+            sector: t.sector || '',
+            custom_label: t.customLabel || '',
+            vehicle: t.vehicle || 'Car',
+            num_vehicles: t.numVehicles ?? 1,
+            is_multi_sector: Boolean(t.isMultiSector),
+            sub_sectors: t.subSectors || [],
+            transporter: t.transporter,
+            type: t.transportType,
+            driver_name: t.driverName || '',
+            driver_contact: t.driverContact || '',
+            transport_booked: Boolean(t.transportBooked),
+            confirmed_vendor_name: t.confirmedVendorName || '',
+            description: t.description,
+          })),
+          ({
+            sector: _s,
+            custom_label: _cl,
+            vehicle: _v,
+            num_vehicles: _nv,
+            is_multi_sector: _im,
+            sub_sectors: _ss,
+            driver_name: _dn,
+            driver_contact: _dc,
+            transport_booked: _tb,
+            confirmed_vendor_name: _cv,
+            ...rest
+          }) => rest
+        ),
+        saveChildSafe(
+          'voucher_flights',
+          record.flights.map((f, idx) => ({
+            voucher_id: record.id,
+            sort_order: idx,
+            direction: f.direction,
+            flight_no: f.flightNo,
+            airline: f.airline || '',
+            pnr: f.pnr || '',
+            sector: f.sector,
+            dep_datetime: f.depDatetime,
+            arr_datetime: f.arrDatetime,
+          })),
+          ({ airline: _a, pnr: _p, ...rest }) => rest
+        ),
+      ]);
     } catch (err) {
       if (isMissingTableError(err)) {
         localFallbackActive = true;

@@ -6,6 +6,7 @@ export interface GenerateA4PdfOptions {
   preserveMinHeight?: boolean;
   scale?: number;
   imageQuality?: number;
+  fitSinglePage?: boolean;
 }
 
 const A4_WIDTH_MM = 210;
@@ -97,7 +98,8 @@ export const generateA4PdfFromElement = async (
     marginMm = 0,
     preserveMinHeight = true,
     scale = 2,
-    imageQuality = 0.96
+    imageQuality = 0.96,
+    fitSinglePage = false
   } = options;
 
   // @ts-ignore - html2pdf is loaded globally in index.html
@@ -233,8 +235,8 @@ export const generateA4PdfFromElement = async (
     // Fits cleanly on a single A4 page with zero extra margins
     const imgData = canvas.toDataURL('image/jpeg', imageQuality);
     doc.addImage(imgData, 'JPEG', marginMm, marginMm, usableWidthMm, contentHeightMm, undefined, 'FAST');
-  } else if (contentHeightMm <= usableHeightMm + 16) {
-    // Slightly taller due to mobile font wrapping: fit cleanly on 1 A4 page instead of creating a tiny trailing 2nd page
+  } else if (fitSinglePage || contentHeightMm <= usableHeightMm + 16) {
+    // Scale proportionally so the entire document fits cleanly onto 1 A4 portrait page
     const fitRatio = usableHeightMm / contentHeightMm;
     const drawWidth = usableWidthMm * fitRatio;
     const drawX = marginMm + (usableWidthMm - drawWidth) / 2;

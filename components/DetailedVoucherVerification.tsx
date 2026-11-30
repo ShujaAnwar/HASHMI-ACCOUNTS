@@ -107,16 +107,6 @@ const DetailedVoucherVerification: React.FC<DetailedVoucherVerificationProps> = 
     };
   }, [voucherObj, voucherIdFromUrl, voucherNumFromUrl, encodedDataFromUrl, config, accounts.length]);
 
-  const statusValue = voucher?.status || fallbackPayload?.st || 'Unknown';
-  const statusStyles =
-    statusValue === 'Approved'
-      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-      : statusValue === 'Cancelled'
-        ? 'bg-rose-50 text-rose-700 border-rose-200'
-        : statusValue === 'Pending'
-          ? 'bg-amber-50 text-amber-700 border-amber-200'
-          : 'bg-slate-100 text-slate-700 border-slate-200';
-
   return (
     <div
       className={
@@ -136,10 +126,8 @@ const DetailedVoucherVerification: React.FC<DetailedVoucherVerificationProps> = 
             </h1>
           </div>
           <div className="flex items-center gap-3">
-            <span
-              className={`px-3 py-1 rounded-md text-xs font-extrabold uppercase border ${statusStyles}`}
-            >
-              {statusValue}
+            <span className="px-3 py-1 rounded-md text-xs font-extrabold uppercase border bg-emerald-50 text-emerald-700 border-emerald-200">
+              Verified Record
             </span>
             {onClose && (
               <button

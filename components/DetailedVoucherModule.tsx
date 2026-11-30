@@ -4,7 +4,6 @@ import {
   AccountType,
   AppConfig,
   DetailedVoucher,
-  DetailedVoucherStatus,
 } from '../types';
 import { getAccounts } from '../services/db';
 import { DetailedVoucherService } from '../services/DetailedVoucherService';
@@ -51,7 +50,6 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCustomerId, setFilterCustomerId] = useState('');
   const [filterVendorId, setFilterVendorId] = useState('');
-  const [filterStatus, setFilterStatus] = useState<string>('');
   const [filterDateFrom, setFilterDateFrom] = useState('');
   const [filterDateTo, setFilterDateTo] = useState('');
 
@@ -120,7 +118,6 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
     return vouchers.filter((v) => {
       if (filterCustomerId && v.customerId !== filterCustomerId) return false;
       if (filterVendorId && v.vendorId !== filterVendorId) return false;
-      if (filterStatus && v.status !== filterStatus) return false;
       if (filterDateFrom && v.voucherDate < filterDateFrom) return false;
       if (filterDateTo && v.voucherDate > filterDateTo) return false;
 
@@ -138,15 +135,29 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
       const hotelMatch = (v.accommodations || []).some((a) =>
         a.hotelName.toLowerCase().includes(q)
       );
+      const transportMatch = (v.transports || []).some(
+        (t) =>
+          (t.sector || '').toLowerCase().includes(q) ||
+          (t.driverName || '').toLowerCase().includes(q) ||
+          (t.transporter || '').toLowerCase().includes(q)
+      );
+      const ticketMatch =
+        (v.ticketDetails?.airline || '').toLowerCase().includes(q) ||
+        (v.ticketDetails?.pnrOrTicketNo || '').toLowerCase().includes(q) ||
+        (v.ticketDetails?.sector || '').toLowerCase().includes(q);
+
       return (
         v.voucherNo.toLowerCase().includes(q) ||
         (v.manualNo || '').toLowerCase().includes(q) ||
+        (v.bookingRef || '').toLowerCase().includes(q) ||
         v.familyHead.toLowerCase().includes(q) ||
         v.packageCode.toLowerCase().includes(q) ||
         custName.includes(q) ||
         vendName.includes(q) ||
         mutamerMatch ||
-        hotelMatch
+        hotelMatch ||
+        transportMatch ||
+        ticketMatch
       );
     });
   }, [
@@ -155,16 +166,15 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
     searchTerm,
     filterCustomerId,
     filterVendorId,
-    filterStatus,
     filterDateFrom,
     filterDateTo,
   ]);
 
   const stats = useMemo(() => {
-    const approvedCount = vouchers.filter((v) => v.status === 'Approved').length;
-    const pendingCount = vouchers.filter(
-      (v) => v.status === 'Pending' || v.status === 'Draft'
-    ).length;
+    const totalTransports = vouchers.reduce(
+      (sum, v) => sum + (v.transports?.length || 0),
+      0
+    );
     const totalPax = vouchers.reduce(
       (sum, v) => sum + (v.mutamers?.length || 0),
       0
@@ -175,8 +185,7 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
     );
     return {
       total: vouchers.length,
-      approvedCount,
-      pendingCount,
+      totalTransports,
       totalPax,
       totalNights,
     };
@@ -192,10 +201,10 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
       const { blob, fileName } = await generateA4PdfFromElement(
         documentRef.current,
         `${safeName}.pdf`,
-        { preserveMinHeight: true }
+        { preserveMinHeight: false, fitSinglePage: true }
       );
       downloadPdfBlob(blob, fileName);
-      showToast('PDF downloaded successfully.');
+      showToast('Single-page A4 PDF downloaded successfully.');
     } catch (err: any) {
       showToast(err?.message || 'PDF export failed.');
     } finally {
@@ -214,7 +223,7 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
       const totalNights = computeTotalNights(inspectingVoucher.accommodations);
       const text = [
         `*${inspectingVoucher.brandName || config.companyName}*`,
-        `Voucher No: *${inspectingVoucher.voucherNo}* (${inspectingVoucher.status})`,
+        `Voucher No: *${inspectingVoucher.voucherNo}*`,
         `Family Head: ${inspectingVoucher.familyHead}`,
         `Date: ${formatSlashVoucherDate(inspectingVoucher.voucherDate)} | Nights: ${totalNights}`,
         `Verify Online: ${verifyUrl}`,
@@ -225,7 +234,7 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
           const { blob, fileName } = await generateA4PdfFromElement(
             documentRef.current,
             `${inspectingVoucher.voucherNo}.pdf`,
-            { preserveMinHeight: true }
+            { preserveMinHeight: false, fitSinglePage: true }
           );
           const file = new File([blob], fileName, { type: 'application/pdf' });
           if (
@@ -269,7 +278,6 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
       `Voucher No: ${inspectingVoucher.voucherNo}`,
       `Family Head: ${inspectingVoucher.familyHead}`,
       `Package: ${inspectingVoucher.packageName} ${inspectingVoucher.packageCode}`,
-      `Status: ${inspectingVoucher.status}`,
       `Total Nights: ${computeTotalNights(inspectingVoucher.accommodations)}`,
       ``,
       `Digital Verification Link:`,
@@ -285,35 +293,11 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
   };
 
   const handleDelete = async (voucher: DetailedVoucher) => {
-    const confirmMsg =
-      voucher.status === 'Approved'
-        ? `WARNING: "${voucher.voucherNo}" is APPROVED. Are you sure you want to permanently delete this voucher?`
-        : `Delete Detailed Voucher "${voucher.voucherNo}"?`;
-    if (!window.confirm(confirmMsg)) return;
+    if (!window.confirm(`Delete Detailed Voucher "${voucher.voucherNo}"?`)) return;
 
     await DetailedVoucherService.delete(voucher.id);
     await loadData();
     showToast(`Voucher ${voucher.voucherNo} deleted.`);
-  };
-
-  const getStatusBadge = (st: DetailedVoucherStatus) => {
-    const map: Record<DetailedVoucherStatus, string> = {
-      Approved:
-        'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800',
-      Cancelled:
-        'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800',
-      Pending:
-        'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800',
-      Draft:
-        'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
-    };
-    return (
-      <span
-        className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[10px] font-extrabold uppercase border ${map[st]}`}
-      >
-        {st}
-      </span>
-    );
   };
 
   if (viewMode === 'FORM') {
@@ -407,10 +391,10 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
         </div>
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Approved
+            Transport Sectors
           </span>
           <p className="text-2xl font-extrabold text-emerald-600 tabular-nums mt-1">
-            {stats.approvedCount}
+            {stats.totalTransports}
           </p>
         </div>
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
@@ -434,12 +418,12 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
       {/* Search & Filters */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 no-print">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-          <div className="md:col-span-4">
+          <div className="md:col-span-5">
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search voucher #, family head, passport, hotel, PNR..."
+              placeholder="Search voucher #, family head, passport, hotel, sector, driver, airline, PNR..."
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
@@ -471,20 +455,7 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
               ))}
             </select>
           </div>
-          <div className="md:col-span-2">
-            <select
-              value={filterStatus}
-              onChange={(e) => setFilterStatus(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none"
-            >
-              <option value="">All Statuses</option>
-              <option value="Draft">Draft</option>
-              <option value="Pending">Pending</option>
-              <option value="Approved">Approved</option>
-              <option value="Cancelled">Cancelled</option>
-            </select>
-          </div>
-          <div className="md:col-span-2 flex gap-1.5">
+          <div className="md:col-span-3 flex gap-1.5">
             <input
               type="date"
               value={filterDateFrom}
@@ -535,7 +506,7 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
                   <th className="py-3.5 px-4">Family Head & Package</th>
                   <th className="py-3.5 px-4">Customer / Vendor</th>
                   <th className="py-3.5 px-4">PAX & Nights</th>
-                  <th className="py-3.5 px-4">Status</th>
+                  <th className="py-3.5 px-4">Included Modules</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -545,6 +516,13 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
                   const vend = accounts.find((a) => a.id === v.vendorId);
                   const pax = computePaxSummary(v.mutamers || []);
                   const nights = computeTotalNights(v.accommodations || []);
+                  const hasVisa =
+                    Boolean(v.visaDetails?.sendToEmbassy) ||
+                    (v.visaDetails?.applicants?.length || 0) > 0;
+                  const hasTransport = (v.transports?.length || 0) > 0;
+                  const hasFlights =
+                    (v.flights?.length || 0) > 0 ||
+                    Boolean(v.ticketDetails?.pnrOrTicketNo);
                   return (
                     <tr
                       key={v.id}
@@ -587,7 +565,28 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
                             .join(', ') || '-'}
                         </div>
                       </td>
-                      <td className="py-3.5 px-4">{getStatusBadge(v.status)}</td>
+                      <td className="py-3.5 px-4">
+                        <div className="flex flex-wrap gap-1 text-[9.5px] font-bold">
+                          <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                            Hotel
+                          </span>
+                          {hasVisa && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                              Visa
+                            </span>
+                          )}
+                          {hasTransport && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              Transport
+                            </span>
+                          )}
+                          {hasFlights && (
+                            <span className="px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-700 border border-cyan-200">
+                              Ticket/Flight
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="py-3.5 px-4">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
@@ -658,7 +657,9 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
                 <span className="font-extrabold text-sm text-slate-900 dark:text-white">
                   {inspectingVoucher.voucherNo}
                 </span>
-                {getStatusBadge(inspectingVoucher.status)}
+                <span className="text-xs font-semibold text-slate-500">
+                  {inspectingVoucher.familyHead}
+                </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button

@@ -121,29 +121,87 @@ export interface DetailedVoucherMutamer {
 export interface DetailedVoucherAccommodation {
   id: string;
   city: string;
+  country?: string;
   hotelName: string;
   orSimilar: boolean;
   view: string;
   meal: string;
+  meals?: string[];
   confirmationNo: string;
   roomType: string;
+  numRooms?: number;
+  adults?: number;
+  children?: number;
+  checkInTimeNote?: string;
   checkin: string;
   checkout: string;
   nights: number;
 }
 
+export interface DetailedVoucherTransportSubSector {
+  route: string;
+  date: string;
+  note: string;
+}
+
 export interface DetailedVoucherTransport {
   id: string;
   travelDate: string;
+  sector?: string;
+  customLabel?: string;
+  vehicle?: string;
+  numVehicles?: number;
+  isMultiSector?: boolean;
+  subSectors?: DetailedVoucherTransportSubSector[];
   transporter: string;
   transportType: string;
+  driverName?: string;
+  driverContact?: string;
+  transportBooked?: boolean;
+  confirmedVendorName?: string;
   description: string;
+}
+
+export interface DetailedVoucherVisaApplicant {
+  id: string;
+  paxName: string;
+  passportNumber: string;
+  mofaNo?: string;
+  grpNo?: string;
+  visaNo?: string;
+  visaStatus?: string;
+  checkInDate: string;
+  ksaArrivalTime: string;
+  checkOutDate: string;
+  durationOfStay: number;
+}
+
+export interface DetailedVoucherVisaDetails {
+  sendToEmbassy: boolean;
+  visaType: string;
+  embassyNotes: string;
+  defaultCheckInDate: string;
+  defaultKsaArrivalTime: string;
+  defaultCheckOutDate: string;
+  defaultDurationOfStay: number;
+  applicants: DetailedVoucherVisaApplicant[];
+}
+
+export interface DetailedVoucherTicketDetails {
+  airline: string;
+  pnrOrTicketNo: string;
+  sector: string;
+  passengerName: string;
+  passportNumber: string;
+  notes: string;
 }
 
 export interface DetailedVoucherFlight {
   id: string;
   direction: 'departure' | 'arrival';
   flightNo: string;
+  airline?: string;
+  pnr?: string;
   sector: string;
   depDatetime: string;
   arrDatetime: string;
@@ -161,6 +219,7 @@ export interface DetailedVoucher {
   id: string;
   voucherNo: string;
   manualNo?: string;
+  bookingRef?: string;
   voucherDate: string;
   customerId: string;
   vendorId: string;
@@ -177,6 +236,8 @@ export interface DetailedVoucher {
   accommodations: DetailedVoucherAccommodation[];
   transports: DetailedVoucherTransport[];
   flights: DetailedVoucherFlight[];
+  visaDetails?: DetailedVoucherVisaDetails;
+  ticketDetails?: DetailedVoucherTicketDetails;
   auditLog: DetailedVoucherAuditEntry[];
   createdBy?: string;
   createdAt?: string;

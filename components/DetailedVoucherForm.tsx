@@ -8,8 +8,10 @@ import {
   DetailedVoucherAccommodation,
   DetailedVoucherFlight,
   DetailedVoucherMutamer,
-  DetailedVoucherStatus,
+  DetailedVoucherTicketDetails,
   DetailedVoucherTransport,
+  DetailedVoucherVisaApplicant,
+  DetailedVoucherVisaDetails,
 } from '../types';
 import { SearchableAccountSelect } from './SearchableAccountSelect';
 import DetailedVoucherDocument from './DetailedVoucherDocument';
@@ -20,14 +22,21 @@ import {
   computeTotalNights,
   DEFAULT_DETAILED_VOUCHER_PREFIX,
   DEFAULT_DETAILED_VOUCHER_URDU_TERMS,
+  DETAILED_VOUCHER_AIRLINES,
   DETAILED_VOUCHER_CITIES,
+  DETAILED_VOUCHER_COUNTRIES,
   DETAILED_VOUCHER_FLIGHT_SECTORS,
   DETAILED_VOUCHER_MEALS,
+  DETAILED_VOUCHER_MULTI_SECTOR_TEMPLATES,
   DETAILED_VOUCHER_ROOM_TYPES,
+  DETAILED_VOUCHER_TRANSPORT_SECTORS,
   DETAILED_VOUCHER_TRANSPORT_TYPES,
+  DETAILED_VOUCHER_TRANSPORT_VEHICLES,
   DETAILED_VOUCHER_TRANSPORTERS,
   DETAILED_VOUCHER_TYPE_LABELS,
   DETAILED_VOUCHER_VIEWS,
+  DETAILED_VOUCHER_VISA_STATUSES,
+  DETAILED_VOUCHER_VISA_TYPES,
   isValidPassportFormat,
 } from '../utils/detailedVoucherDefaults';
 
@@ -42,6 +51,8 @@ interface DetailedVoucherFormProps {
 
 const makeRowId = () =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+const MEAL_PLAN_TOGGLES = ['Breakfast', 'Lunch', 'Dinner', 'Room Only'];
 
 const createEmptyMutamer = (): DetailedVoucherMutamer => ({
   id: makeRowId(),
@@ -58,13 +69,19 @@ const createEmptyMutamer = (): DetailedVoucherMutamer => ({
 
 const createEmptyAccommodation = (): DetailedVoucherAccommodation => ({
   id: makeRowId(),
-  city: 'Madinah',
+  city: 'Makkah',
+  country: 'Saudi Arabia',
   hotelName: '',
   orSimilar: false,
   view: 'Standard',
   meal: 'RO',
+  meals: ['Room Only'],
   confirmationNo: '',
   roomType: 'Sharing (Gender)',
+  numRooms: 1,
+  adults: 2,
+  children: 0,
+  checkInTimeNote: '4:00 PM - 06:00 PM',
   checkin: '',
   checkout: '',
   nights: 0,
@@ -73,15 +90,65 @@ const createEmptyAccommodation = (): DetailedVoucherAccommodation => ({
 const createEmptyTransport = (): DetailedVoucherTransport => ({
   id: makeRowId(),
   travelDate: '',
+  sector: 'Jeddah Airport → Makkah',
+  customLabel: '',
+  vehicle: 'Car',
+  numVehicles: 1,
+  isMultiSector: false,
+  subSectors: [],
   transporter: 'COMPANY TRANSPORT',
-  transportType: 'Self Transport',
-  description: 'SELF',
+  transportType: 'Company Transport',
+  driverName: '',
+  driverContact: '',
+  transportBooked: false,
+  confirmedVendorName: '',
+  description: '',
 });
 
-const createEmptyFlight = (direction: 'departure' | 'arrival'): DetailedVoucherFlight => ({
+const createEmptyVisaApplicant = (
+  defaults?: Partial<DetailedVoucherVisaDetails>
+): DetailedVoucherVisaApplicant => ({
+  id: makeRowId(),
+  paxName: '',
+  passportNumber: '',
+  mofaNo: '',
+  grpNo: '',
+  visaNo: '',
+  visaStatus: 'Issued',
+  checkInDate: defaults?.defaultCheckInDate || '',
+  ksaArrivalTime: defaults?.defaultKsaArrivalTime || '',
+  checkOutDate: defaults?.defaultCheckOutDate || '',
+  durationOfStay: defaults?.defaultDurationOfStay || 0,
+});
+
+const createEmptyVisaDetails = (): DetailedVoucherVisaDetails => ({
+  sendToEmbassy: false,
+  visaType: 'Umrah Visa',
+  embassyNotes: '',
+  defaultCheckInDate: '',
+  defaultKsaArrivalTime: '',
+  defaultCheckOutDate: '',
+  defaultDurationOfStay: 0,
+  applicants: [],
+});
+
+const createEmptyTicketDetails = (): DetailedVoucherTicketDetails => ({
+  airline: '',
+  pnrOrTicketNo: '',
+  sector: '',
+  passengerName: '',
+  passportNumber: '',
+  notes: '',
+});
+
+const createEmptyFlight = (
+  direction: 'departure' | 'arrival'
+): DetailedVoucherFlight => ({
   id: makeRowId(),
   direction,
   flightNo: '',
+  airline: '',
+  pnr: '',
   sector: direction === 'departure' ? 'ISB-MED' : 'MED-ISB',
   depDatetime: '',
   arrDatetime: '',
@@ -96,8 +163,6 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
   onCancel,
 }) => {
   const isEditingExisting = Boolean(initialVoucher?.id && !isDuplicate);
-  const wasInitiallyApproved =
-    isEditingExisting && initialVoucher?.status === 'Approved';
 
   const customers = useMemo(
     () => accounts.filter((a) => a.type === AccountType.CUSTOMER),
@@ -128,6 +193,9 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
     isEditingExisting ? initialVoucher?.voucherNo || '' : ''
   );
   const [manualNo, setManualNo] = useState(initialVoucher?.manualNo || '');
+  const [bookingRef, setBookingRef] = useState(
+    isDuplicate ? '' : initialVoucher?.bookingRef || ''
+  );
   const [voucherDate, setVoucherDate] = useState(
     initialVoucher?.voucherDate || new Date().toISOString().split('T')[0]
   );
@@ -137,7 +205,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
     initialVoucher?.brandName || config.companyName || ''
   );
   const [typeLabel, setTypeLabel] = useState(
-    initialVoucher?.typeLabel || 'ONLY ACCOMMODATION'
+    initialVoucher?.typeLabel || 'ALL IN ONE TRAVEL VOUCHER'
   );
   const [packageName, setPackageName] = useState(
     initialVoucher?.packageName || ''
@@ -149,9 +217,6 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
     initialVoucher?.whatsapp || config.companyCell || ''
   );
   const [familyHead, setFamilyHead] = useState(initialVoucher?.familyHead || '');
-  const [status, setStatus] = useState<DetailedVoucherStatus>(
-    isDuplicate ? 'Draft' : initialVoucher?.status || 'Draft'
-  );
   const [specialInstructions, setSpecialInstructions] = useState(
     initialVoucher?.specialInstructions || ''
   );
@@ -169,6 +234,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
   >(
     initialVoucher?.accommodations && initialVoucher.accommodations.length > 0
       ? initialVoucher.accommodations.map((a) => ({
+          ...createEmptyAccommodation(),
           ...a,
           id: isDuplicate ? makeRowId() : a.id,
         }))
@@ -177,10 +243,28 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
   const [transports, setTransports] = useState<DetailedVoucherTransport[]>(
     initialVoucher?.transports && initialVoucher.transports.length > 0
       ? initialVoucher.transports.map((t) => ({
+          ...createEmptyTransport(),
           ...t,
           id: isDuplicate ? makeRowId() : t.id,
         }))
       : [createEmptyTransport()]
+  );
+  const [visaDetails, setVisaDetails] = useState<DetailedVoucherVisaDetails>(
+    initialVoucher?.visaDetails
+      ? {
+          ...createEmptyVisaDetails(),
+          ...initialVoucher.visaDetails,
+          applicants: (initialVoucher.visaDetails.applicants || []).map((a) => ({
+            ...a,
+            id: isDuplicate ? makeRowId() : a.id,
+          })),
+        }
+      : createEmptyVisaDetails()
+  );
+  const [ticketDetails, setTicketDetails] = useState<DetailedVoucherTicketDetails>(
+    initialVoucher?.ticketDetails
+      ? { ...createEmptyTicketDetails(), ...initialVoucher.ticketDetails }
+      : createEmptyTicketDetails()
   );
   const [flights, setFlights] = useState<DetailedVoucherFlight[]>(
     initialVoucher?.flights && initialVoucher.flights.length > 0
@@ -193,8 +277,6 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
 
   const [hotelSuggestions, setHotelSuggestions] = useState<string[]>([]);
   const [showLivePreview, setShowLivePreview] = useState<boolean>(true);
-  const [approvedEditConfirmed, setApprovedEditConfirmed] = useState<boolean>(false);
-  const [editReason, setEditReason] = useState<string>('');
   const [staffEmail, setStaffEmail] = useState<string>('');
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errors, setErrors] = useState<string[]>([]);
@@ -233,6 +315,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
       id: isEditingExisting && initialVoucher?.id ? initialVoucher.id : 'preview-temp',
       voucherNo: voucherNo || 'UB-PREVIEW',
       manualNo,
+      bookingRef,
       voucherDate,
       customerId,
       vendorId,
@@ -242,12 +325,14 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
       packageCode,
       whatsapp,
       familyHead,
-      status,
+      status: initialVoucher?.status || 'Draft',
       specialInstructions,
       termsList,
       mutamers,
       accommodations,
       transports,
+      visaDetails,
+      ticketDetails,
       flights,
       auditLog: initialVoucher?.auditLog || [],
     }),
@@ -256,6 +341,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
       initialVoucher,
       voucherNo,
       manualNo,
+      bookingRef,
       voucherDate,
       customerId,
       vendorId,
@@ -265,12 +351,13 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
       packageCode,
       whatsapp,
       familyHead,
-      status,
       specialInstructions,
       termsList,
       mutamers,
       accommodations,
       transports,
+      visaDetails,
+      ticketDetails,
       flights,
     ]
   );
@@ -306,6 +393,35 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
     );
   };
 
+  const toggleHotelMealPlan = (accId: string, mealItem: string) => {
+    setAccommodations((prev) =>
+      prev.map((row) => {
+        if (row.id !== accId) return row;
+        const current = row.meals || [];
+        let nextMeals: string[];
+        if (mealItem === 'Room Only') {
+          nextMeals = current.includes('Room Only') ? [] : ['Room Only'];
+        } else {
+          const withoutRO = current.filter((m) => m !== 'Room Only');
+          nextMeals = withoutRO.includes(mealItem)
+            ? withoutRO.filter((m) => m !== mealItem)
+            : [...withoutRO, mealItem];
+        }
+        const summary =
+          nextMeals.length > 0
+            ? nextMeals.includes('Room Only')
+              ? 'RO'
+              : nextMeals.join(' + ')
+            : row.meal;
+        return { ...row, meals: nextMeals, meal: summary };
+      })
+    );
+  };
+
+  const cloneAccommodation = (row: DetailedVoucherAccommodation) => {
+    setAccommodations((prev) => [...prev, { ...row, id: makeRowId() }]);
+  };
+
   const updateTransport = (
     id: string,
     patch: Partial<DetailedVoucherTransport>
@@ -313,6 +429,142 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
     setTransports((prev) =>
       prev.map((t) => (t.id === id ? { ...t, ...patch } : t))
     );
+  };
+
+  const cloneTransport = (row: DetailedVoucherTransport) => {
+    setTransports((prev) => [
+      ...prev,
+      {
+        ...row,
+        id: makeRowId(),
+        subSectors: (row.subSectors || []).map((s) => ({ ...s })),
+      },
+    ]);
+  };
+
+  const handleTransportSectorSelect = (id: string, value: string) => {
+    setTransports((prev) =>
+      prev.map((t) => {
+        if (t.id !== id) return t;
+        if (value === 'MULTI_SECTOR') {
+          const starter =
+            t.subSectors && t.subSectors.length > 0
+              ? t.subSectors
+              : [{ route: '', date: t.travelDate || '', note: '' }];
+          return {
+            ...t,
+            sector: 'MULTI_SECTOR',
+            isMultiSector: true,
+            subSectors: starter,
+          };
+        }
+        if (value === 'CUSTOM') {
+          return {
+            ...t,
+            sector: 'CUSTOM',
+            isMultiSector: false,
+          };
+        }
+        const match = DETAILED_VOUCHER_TRANSPORT_SECTORS.find(
+          (s) => s.label === value
+        );
+        return {
+          ...t,
+          sector: value,
+          isMultiSector: false,
+          vehicle: match?.vehicle || t.vehicle || 'Car',
+        };
+      })
+    );
+  };
+
+  const updateVisaDefaults = (patch: Partial<DetailedVoucherVisaDetails>) => {
+    setVisaDetails((prev) => {
+      const next = { ...prev, ...patch };
+      if (next.defaultCheckInDate && next.defaultCheckOutDate) {
+        const diff = calculateDetailedNights(
+          next.defaultCheckInDate,
+          next.defaultCheckOutDate
+        );
+        next.defaultDurationOfStay = diff > 0 ? diff : 0;
+      }
+      return next;
+    });
+  };
+
+  const applyVisaDefaultsToAllApplicants = () => {
+    setVisaDetails((prev) => {
+      const duration =
+        prev.defaultCheckInDate && prev.defaultCheckOutDate
+          ? Math.max(
+              0,
+              calculateDetailedNights(
+                prev.defaultCheckInDate,
+                prev.defaultCheckOutDate
+              )
+            )
+          : prev.defaultDurationOfStay;
+      return {
+        ...prev,
+        defaultDurationOfStay: duration,
+        applicants: prev.applicants.map((a) => ({
+          ...a,
+          checkInDate: prev.defaultCheckInDate || a.checkInDate,
+          ksaArrivalTime: prev.defaultKsaArrivalTime || a.ksaArrivalTime,
+          checkOutDate: prev.defaultCheckOutDate || a.checkOutDate,
+          durationOfStay: duration > 0 ? duration : a.durationOfStay,
+        })),
+      };
+    });
+  };
+
+  const syncMutamersToVisa = () => {
+    const valid = mutamers.filter(
+      (m) => m.mutamerName.trim() || m.passportNo.trim()
+    );
+    if (valid.length === 0) return;
+    setVisaDetails((prev) => {
+      const existingByPassport = new Map<string, DetailedVoucherVisaApplicant>(
+        prev.applicants.map((a) => [a.passportNumber.trim().toUpperCase(), a])
+      );
+      const merged: DetailedVoucherVisaApplicant[] = valid.map((m) => {
+        const existing = existingByPassport.get(m.passportNo.trim().toUpperCase());
+        return (
+          existing || {
+            id: makeRowId(),
+            paxName: m.mutamerName,
+            passportNumber: m.passportNo.toUpperCase(),
+            mofaNo: m.mofaNo,
+            grpNo: m.grpNo,
+            visaNo: m.visaNo,
+            visaStatus: m.visaNo ? 'Issued' : 'Sent to Embassy',
+            checkInDate: prev.defaultCheckInDate || '',
+            ksaArrivalTime: prev.defaultKsaArrivalTime || '',
+            checkOutDate: prev.defaultCheckOutDate || '',
+            durationOfStay: prev.defaultDurationOfStay || 0,
+          }
+        );
+      });
+      return { ...prev, applicants: merged };
+    });
+  };
+
+  const updateVisaApplicant = (
+    id: string,
+    patch: Partial<DetailedVoucherVisaApplicant>
+  ) => {
+    setVisaDetails((prev) => ({
+      ...prev,
+      applicants: prev.applicants.map((a) => {
+        if (a.id !== id) return a;
+        const next = { ...a, ...patch };
+        if (patch.checkInDate !== undefined || patch.checkOutDate !== undefined) {
+          const diff = calculateDetailedNights(next.checkInDate, next.checkOutDate);
+          next.durationOfStay = diff > 0 ? diff : 0;
+        }
+        return next;
+      }),
+    }));
   };
 
   const updateFlight = (id: string, patch: Partial<DetailedVoucherFlight>) => {
@@ -445,7 +697,9 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
       isEditingExisting ? initialVoucher?.id : undefined
     );
     if (!isUnique) {
-      nextErrors.push(`Voucher No "${voucherNo}" already exists. Please use a unique number.`);
+      nextErrors.push(
+        `Voucher No "${voucherNo}" already exists. Please use a unique number.`
+      );
     }
 
     const validMutamers = mutamers.filter(
@@ -487,12 +741,6 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
       });
     }
 
-    if (wasInitiallyApproved && !approvedEditConfirmed) {
-      nextErrors.push(
-        'This voucher is already Approved. Please confirm the Approved Voucher Edit Authorization checkbox before saving.'
-      );
-    }
-
     if (nextErrors.length > 0) {
       setErrors(nextErrors);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -512,35 +760,45 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
 
       const auditSummary = isDuplicate
         ? `Duplicated from ${initialVoucher?.voucherNo}`
-        : wasInitiallyApproved
-          ? `Approved voucher modified${editReason.trim() ? `: ${editReason.trim()}` : ''}`
-          : undefined;
+        : undefined;
 
       const saved = await DetailedVoucherService.save(
         {
           id: isEditingExisting ? initialVoucher?.id : undefined,
           voucherNo: voucherNo.trim().toUpperCase(),
           manualNo: manualNo.trim(),
+          bookingRef: bookingRef.trim().toUpperCase(),
           voucherDate,
           customerId,
           vendorId,
           brandName: brandName.trim() || config.companyName,
-          typeLabel: typeLabel.trim() || 'ONLY ACCOMMODATION',
+          typeLabel: typeLabel.trim() || 'ALL IN ONE TRAVEL VOUCHER',
           packageName: packageName.trim(),
           packageCode: packageCode.trim(),
           whatsapp: whatsapp.trim(),
           familyHead:
             familyHead.trim() || validMutamers[0]?.mutamerName.trim() || '',
-          status,
+          status: initialVoucher?.status || 'Draft',
           specialInstructions,
           termsList: termsList.map((t) => t.trim()).filter(Boolean),
           mutamers: validMutamers,
           accommodations: normalizedAccommodations,
           transports: transports.filter(
-            (t) => t.transporter.trim() || t.transportType.trim() || t.description.trim()
+            (t) =>
+              t.sector?.trim() ||
+              t.transporter.trim() ||
+              t.transportType.trim() ||
+              t.driverName?.trim() ||
+              t.description.trim()
           ),
+          visaDetails,
+          ticketDetails,
           flights: flights.filter(
-            (f) => f.flightNo.trim() || f.sector.trim() || f.depDatetime || f.arrDatetime
+            (f) =>
+              f.flightNo.trim() ||
+              f.sector.trim() ||
+              f.depDatetime ||
+              f.arrDatetime
           ),
           auditLog: isDuplicate ? [] : initialVoucher?.auditLog || [],
           createdBy: isDuplicate ? undefined : initialVoucher?.createdBy,
@@ -566,7 +824,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                 ? 'Duplicate Voucher'
                 : isEditingExisting
                   ? `Editing ${initialVoucher?.voucherNo}`
-                  : 'New Detailed Voucher'}
+                  : 'New All-In-One Detailed Voucher'}
             </span>
             {staffEmail && (
               <span className="text-[11px] text-slate-500 font-medium">
@@ -575,7 +833,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
             )}
           </div>
           <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mt-1">
-            Detailed Accommodation Voucher Builder
+            Detailed All-In-One Travel Voucher Builder
           </h2>
         </div>
 
@@ -608,41 +866,6 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
               <li key={i}>{err}</li>
             ))}
           </ul>
-        </div>
-      )}
-
-      {/* Approved Voucher Edit Warning */}
-      {wasInitiallyApproved && (
-        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 space-y-3">
-          <div className="flex items-start gap-3">
-            <span className="text-xl leading-none">⚠️</span>
-            <div>
-              <h4 className="text-xs font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-                Approved Voucher Protection Active
-              </h4>
-              <p className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">
-                This voucher is currently <strong>Approved</strong>. Any changes will be recorded in the permanent Audit Log.
-              </p>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-            <label className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={approvedEditConfirmed}
-                onChange={(e) => setApprovedEditConfirmed(e.target.checked)}
-                className="w-4 h-4 rounded text-amber-600"
-              />
-              <span>I am authorized to modify this Approved voucher</span>
-            </label>
-            <input
-              type="text"
-              placeholder="Audit note / reason for edit (optional)"
-              value={editReason}
-              onChange={(e) => setEditReason(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 text-xs font-medium outline-none"
-            />
-          </div>
         </div>
       )}
 
@@ -755,7 +978,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                   type="text"
                   value={packageName}
                   onChange={(e) => setPackageName(e.target.value)}
-                  placeholder="e.g. 5"
+                  placeholder="e.g. 15 Days Umrah"
                   className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
@@ -801,7 +1024,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
 
               <div>
                 <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                  Voucher / Booking No *
+                  Voucher No *
                 </label>
                 <div className="flex gap-1.5">
                   <input
@@ -824,51 +1047,25 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
 
               <div>
                 <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                  Manual No (Optional)
+                  Manual No / Booking Ref
                 </label>
-                <input
-                  type="text"
-                  value={manualNo}
-                  onChange={(e) => setManualNo(e.target.value)}
-                  placeholder="Optional reference"
-                  className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                  Voucher Status (Controls Watermark)
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  {(['Draft', 'Pending', 'Approved', 'Cancelled'] as DetailedVoucherStatus[]).map(
-                    (st) => (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => setStatus(st)}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold border transition-all ${
-                          status === st
-                            ? st === 'Approved'
-                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                              : st === 'Cancelled'
-                                ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
-                                : st === 'Pending'
-                                  ? 'bg-amber-500 text-white border-amber-500 shadow-sm'
-                                  : 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900'
-                            : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        {st}
-                      </button>
-                    )
-                  )}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="text"
+                    value={manualNo}
+                    onChange={(e) => setManualNo(e.target.value)}
+                    placeholder="Manual #"
+                    className="w-full px-2.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <input
+                    type="text"
+                    value={bookingRef}
+                    onChange={(e) => setBookingRef(e.target.value.toUpperCase())}
+                    placeholder="Booking Ref"
+                    className="w-full px-2.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold uppercase outline-none focus:ring-2 focus:ring-blue-500"
+                  />
                 </div>
               </div>
-              <p className="text-[11px] text-slate-500">
-                Approved shows green diagonal watermark; Cancelled shows red watermark.
-              </p>
             </div>
           </div>
 
@@ -1082,12 +1279,12 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
             </div>
           </div>
 
-          {/* E. ACCOMMODATION */}
+          {/* E. HOTEL BOOKING SECTION (FULL HOTEL VOUCHER PARITY) */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5">
               <div className="flex items-center gap-3">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                  E. Accommodation ({accommodations.length})
+                  E. Hotel Booking Details ({accommodations.length})
                 </h3>
                 <span className="text-xs font-extrabold px-2.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 tabular-nums">
                   Total Nights: {totalNights}
@@ -1110,22 +1307,31 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
               ))}
             </datalist>
 
-            <div className="space-y-3">
+            <div className="space-y-4">
               {accommodations.map((acc, idx) => {
                 const invalidDates =
                   acc.checkin &&
                   acc.checkout &&
                   calculateDetailedNights(acc.checkin, acc.checkout) < 0;
+                const isCustomRoomType =
+                  Boolean(acc.roomType) &&
+                  !DETAILED_VOUCHER_ROOM_TYPES.includes(acc.roomType);
+
                 return (
                   <div
                     key={acc.id}
-                    className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-3"
+                    className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-3"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-extrabold uppercase text-slate-500">
-                        Hotel #{idx + 1}
-                      </span>
-                      <div className="flex items-center gap-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-extrabold uppercase text-slate-600 dark:text-slate-300">
+                          Hotel Stay #{idx + 1}
+                        </span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300">
+                          Check-in: {acc.checkInTimeNote || '4:00 PM - 06:00 PM'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3">
                         <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
                           <input
                             type="checkbox"
@@ -1139,6 +1345,13 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                           />
                           <span>OR SIMILAR</span>
                         </label>
+                        <button
+                          type="button"
+                          onClick={() => cloneAccommodation(acc)}
+                          className="text-xs font-bold text-blue-600 hover:underline"
+                        >
+                          + Clone
+                        </button>
                         {accommodations.length > 1 && (
                           <button
                             type="button"
@@ -1156,6 +1369,25 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Country
+                        </label>
+                        <select
+                          value={acc.country || 'Saudi Arabia'}
+                          onChange={(e) =>
+                            updateAccommodation(acc.id, { country: e.target.value })
+                          }
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
+                        >
+                          {DETAILED_VOUCHER_COUNTRIES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
                       <div>
                         <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
                           City
@@ -1177,7 +1409,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
 
                       <div className="sm:col-span-2">
                         <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                          Hotel Name (Auto-suggest)
+                          Hotel Name (Makkah / Madinah Auto-Suggest)
                         </label>
                         <input
                           type="text"
@@ -1205,6 +1437,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                               confirmationNo: e.target.value,
                             })
                           }
+                          placeholder="HCN / Booking #"
                           className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono outline-none"
                         />
                       </div>
@@ -1230,32 +1463,14 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
 
                       <div>
                         <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                          Meal
-                        </label>
-                        <select
-                          value={acc.meal}
-                          onChange={(e) =>
-                            updateAccommodation(acc.id, { meal: e.target.value })
-                          }
-                          className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
-                        >
-                          {DETAILED_VOUCHER_MEALS.map((m) => (
-                            <option key={m} value={m}>
-                              {m}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
                           Room Type
                         </label>
                         <select
-                          value={acc.roomType}
+                          value={isCustomRoomType ? 'OTHER' : acc.roomType}
                           onChange={(e) =>
                             updateAccommodation(acc.id, {
-                              roomType: e.target.value,
+                              roomType:
+                                e.target.value === 'OTHER' ? '' : e.target.value,
                             })
                           }
                           className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
@@ -1265,60 +1480,182 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                               {rt}
                             </option>
                           ))}
+                          <option value="OTHER">Other Type (Custom)...</option>
                         </select>
+                        {isCustomRoomType && (
+                          <input
+                            type="text"
+                            value={acc.roomType}
+                            onChange={(e) =>
+                              updateAccommodation(acc.id, {
+                                roomType: e.target.value,
+                              })
+                            }
+                            placeholder="Enter custom room type..."
+                            className="mt-1.5 w-full px-2.5 py-1.5 rounded-lg border border-blue-300 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
+                          />
+                        )}
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 sm:col-span-2 lg:col-span-1">
+                      <div className="grid grid-cols-3 gap-1.5">
                         <div>
                           <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                            Check-in
+                            Rooms
                           </label>
                           <input
-                            type="date"
-                            value={acc.checkin}
+                            type="number"
+                            min={1}
+                            value={acc.numRooms ?? 1}
                             onChange={(e) =>
                               updateAccommodation(acc.id, {
-                                checkin: e.target.value,
+                                numRooms: Math.max(1, Number(e.target.value) || 1),
                               })
                             }
-                            className="w-full px-1.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold outline-none"
+                            className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-center outline-none"
                           />
                         </div>
                         <div>
                           <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                            Check-out
-                          </label>
-                          <input
-                            type="date"
-                            value={acc.checkout}
-                            onChange={(e) =>
-                              updateAccommodation(acc.id, {
-                                checkout: e.target.value,
-                              })
-                            }
-                            className={`w-full px-1.5 py-2 rounded-lg border text-[11px] font-bold outline-none ${
-                              invalidDates
-                                ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/30'
-                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
-                            }`}
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                            Nights
+                            Adults
                           </label>
                           <input
                             type="number"
                             min={0}
-                            value={acc.nights}
+                            value={acc.adults ?? 2}
                             onChange={(e) =>
                               updateAccommodation(acc.id, {
-                                nights: Math.max(0, Number(e.target.value) || 0),
+                                adults: Math.max(0, Number(e.target.value) || 0),
                               })
                             }
-                            className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-extrabold text-center tabular-nums outline-none"
+                            className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-center outline-none"
                           />
                         </div>
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                            Children
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={acc.children ?? 0}
+                            onChange={(e) =>
+                              updateAccommodation(acc.id, {
+                                children: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-center outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Meal Plan Multi-Select + Dates & Check-in Timing */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end pt-1">
+                      <div className="lg:col-span-5">
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Meal Plan (Multi-select + Short Code)
+                        </label>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {MEAL_PLAN_TOGGLES.map((mealOpt) => {
+                            const active = (acc.meals || []).includes(mealOpt);
+                            return (
+                              <button
+                                key={mealOpt}
+                                type="button"
+                                onClick={() => toggleHotelMealPlan(acc.id, mealOpt)}
+                                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-colors ${
+                                  active
+                                    ? 'bg-blue-600 text-white border-blue-600'
+                                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                }`}
+                              >
+                                {mealOpt}
+                              </button>
+                            );
+                          })}
+                          <select
+                            value={acc.meal}
+                            onChange={(e) =>
+                              updateAccommodation(acc.id, { meal: e.target.value })
+                            }
+                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] font-bold outline-none"
+                          >
+                            {DETAILED_VOUCHER_MEALS.map((m) => (
+                              <option key={m} value={m}>
+                                {m}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="lg:col-span-2">
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Check-in Time Note
+                        </label>
+                        <input
+                          type="text"
+                          value={acc.checkInTimeNote || '4:00 PM - 06:00 PM'}
+                          onChange={(e) =>
+                            updateAccommodation(acc.id, {
+                              checkInTimeNote: e.target.value,
+                            })
+                          }
+                          className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold outline-none"
+                        />
+                      </div>
+
+                      <div className="lg:col-span-2">
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Check-in Date
+                        </label>
+                        <input
+                          type="date"
+                          value={acc.checkin}
+                          onChange={(e) =>
+                            updateAccommodation(acc.id, {
+                              checkin: e.target.value,
+                            })
+                          }
+                          className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold outline-none"
+                        />
+                      </div>
+
+                      <div className="lg:col-span-2">
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Check-out Date
+                        </label>
+                        <input
+                          type="date"
+                          value={acc.checkout}
+                          onChange={(e) =>
+                            updateAccommodation(acc.id, {
+                              checkout: e.target.value,
+                            })
+                          }
+                          className={`w-full px-2 py-2 rounded-lg border text-[11px] font-bold outline-none ${
+                            invalidDates
+                              ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/30'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                          }`}
+                        />
+                      </div>
+
+                      <div className="lg:col-span-1">
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Nights
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={acc.nights}
+                          onChange={(e) =>
+                            updateAccommodation(acc.id, {
+                              nights: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-extrabold text-center tabular-nums outline-none"
+                        />
                       </div>
                     </div>
 
@@ -1333,11 +1670,351 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
             </div>
           </div>
 
-          {/* F. TRANSPORT / SERVICES */}
+          {/* F. VISA SECTION (FULL VISA VOUCHER PARITY) */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+              <div>
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                  F. Visa & Immigration Section ({visaDetails.applicants.length} Applicants)
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Embassy filing status, KSA arrival timing, and stay duration per passport.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={syncMutamersToVisa}
+                  className="px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[11px] font-bold hover:bg-amber-100 transition-colors"
+                >
+                  Sync from Mutamers
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVisaDetails((prev) => ({
+                      ...prev,
+                      applicants: [
+                        ...prev.applicants,
+                        createEmptyVisaApplicant(prev),
+                      ],
+                    }))
+                  }
+                  className="px-3.5 py-1.5 rounded-xl bg-blue-600 text-white text-[11px] font-bold hover:bg-blue-700 transition-colors"
+                >
+                  + Add Visa Applicant
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700">
+              <label className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={visaDetails.sendToEmbassy}
+                  onChange={(e) =>
+                    updateVisaDefaults({ sendToEmbassy: e.target.checked })
+                  }
+                  className="w-4 h-4 rounded text-amber-600"
+                />
+                <span>Send to Embassy (Embassy Filing)</span>
+              </label>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Visa Type
+                </label>
+                <select
+                  value={visaDetails.visaType}
+                  onChange={(e) =>
+                    updateVisaDefaults({ visaType: e.target.value })
+                  }
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
+                >
+                  {DETAILED_VOUCHER_VISA_TYPES.map((vt) => (
+                    <option key={vt} value={vt}>
+                      {vt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Embassy / Visa Notes
+                </label>
+                <input
+                  type="text"
+                  value={visaDetails.embassyNotes}
+                  onChange={(e) =>
+                    updateVisaDefaults({ embassyNotes: e.target.value })
+                  }
+                  placeholder="Optional embassy remarks..."
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Default Stay Details + Apply to All */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end p-3 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/40">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Default Check-in Date
+                </label>
+                <input
+                  type="date"
+                  value={visaDetails.defaultCheckInDate}
+                  onChange={(e) =>
+                    updateVisaDefaults({ defaultCheckInDate: e.target.value })
+                  }
+                  className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  KSA Arrival Time
+                </label>
+                <input
+                  type="text"
+                  value={visaDetails.defaultKsaArrivalTime}
+                  onChange={(e) =>
+                    updateVisaDefaults({ defaultKsaArrivalTime: e.target.value })
+                  }
+                  placeholder="e.g. 04:30 PM"
+                  className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Default Check-out Date
+                </label>
+                <input
+                  type="date"
+                  value={visaDetails.defaultCheckOutDate}
+                  onChange={(e) =>
+                    updateVisaDefaults({ defaultCheckOutDate: e.target.value })
+                  }
+                  className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Stay Duration (Days)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={visaDetails.defaultDurationOfStay}
+                  onChange={(e) =>
+                    updateVisaDefaults({
+                      defaultDurationOfStay: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-center tabular-nums outline-none"
+                />
+              </div>
+              <div>
+                <button
+                  type="button"
+                  onClick={applyVisaDefaultsToAllApplicants}
+                  disabled={visaDetails.applicants.length === 0}
+                  className="w-full px-3 py-2 rounded-lg bg-amber-600 text-white text-[11px] font-bold hover:bg-amber-700 disabled:opacity-40 transition-colors"
+                >
+                  Apply Travel Details to All
+                </button>
+              </div>
+            </div>
+
+            {visaDetails.applicants.length > 0 && (
+              <div className="space-y-2.5">
+                {visaDetails.applicants.map((app, aIdx) => (
+                  <div
+                    key={app.id}
+                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-extrabold text-slate-500 uppercase">
+                        Applicant #{aIdx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setVisaDetails((prev) => ({
+                            ...prev,
+                            applicants: prev.applicants.filter(
+                              (row) => row.id !== app.id
+                            ),
+                          }))
+                        }
+                        className="text-xs font-bold text-rose-600 hover:underline"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Pax Name
+                        </label>
+                        <input
+                          type="text"
+                          value={app.paxName}
+                          onChange={(e) =>
+                            updateVisaApplicant(app.id, { paxName: e.target.value })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Passport #
+                        </label>
+                        <input
+                          type="text"
+                          value={app.passportNumber}
+                          onChange={(e) =>
+                            updateVisaApplicant(app.id, {
+                              passportNumber: e.target.value.toUpperCase(),
+                            })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono uppercase outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Visa #
+                        </label>
+                        <input
+                          type="text"
+                          value={app.visaNo || ''}
+                          onChange={(e) =>
+                            updateVisaApplicant(app.id, { visaNo: e.target.value })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          MOFA / GRP #
+                        </label>
+                        <div className="grid grid-cols-2 gap-1">
+                          <input
+                            type="text"
+                            value={app.mofaNo || ''}
+                            onChange={(e) =>
+                              updateVisaApplicant(app.id, { mofaNo: e.target.value })
+                            }
+                            placeholder="MOFA"
+                            className="w-full px-1.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] outline-none"
+                          />
+                          <input
+                            type="text"
+                            value={app.grpNo || ''}
+                            onChange={(e) =>
+                              updateVisaApplicant(app.id, { grpNo: e.target.value })
+                            }
+                            placeholder="GRP"
+                            className="w-full px-1.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Visa Filing
+                        </label>
+                        <select
+                          value={app.visaStatus || 'Issued'}
+                          onChange={(e) =>
+                            updateVisaApplicant(app.id, {
+                              visaStatus: e.target.value,
+                            })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
+                        >
+                          {DETAILED_VOUCHER_VISA_STATUSES.map((vs) => (
+                            <option key={vs} value={vs}>
+                              {vs}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Check-in Date
+                        </label>
+                        <input
+                          type="date"
+                          value={app.checkInDate}
+                          onChange={(e) =>
+                            updateVisaApplicant(app.id, {
+                              checkInDate: e.target.value,
+                            })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          KSA Arrival Time
+                        </label>
+                        <input
+                          type="text"
+                          value={app.ksaArrivalTime}
+                          onChange={(e) =>
+                            updateVisaApplicant(app.id, {
+                              ksaArrivalTime: e.target.value,
+                            })
+                          }
+                          placeholder="04:30 PM"
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Check-out Date
+                        </label>
+                        <input
+                          type="date"
+                          value={app.checkOutDate}
+                          onChange={(e) =>
+                            updateVisaApplicant(app.id, {
+                              checkOutDate: e.target.value,
+                            })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Days in KSA
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={app.durationOfStay}
+                          onChange={(e) =>
+                            updateVisaApplicant(app.id, {
+                              durationOfStay: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-extrabold text-center tabular-nums outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* G. TRANSPORT SECTION (FULL TRANSPORT VOUCHER PARITY + ALL SECTORS DROPDOWN) */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-sm">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                F. Transport / Services ({transports.length})
+                G. Transport & Logistics ({transports.length})
               </h3>
               <button
                 type="button"
@@ -1355,105 +2032,487 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                 <option key={tr} value={tr} />
               ))}
             </datalist>
+            <datalist id="dv-confirmed-vendors">
+              {vendors.map((v) => (
+                <option key={v.id} value={v.name} />
+              ))}
+            </datalist>
 
-            <div className="space-y-3">
-              {transports.map((tr) => (
+            <div className="space-y-4">
+              {transports.map((tr, idx) => (
                 <div
                   key={tr.id}
-                  className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40"
+                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 space-y-3"
                 >
-                  <div className="sm:col-span-3">
-                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                      Travel Date
-                    </label>
-                    <input
-                      type="date"
-                      value={tr.travelDate}
-                      onChange={(e) =>
-                        updateTransport(tr.id, { travelDate: e.target.value })
-                      }
-                      className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
-                    />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-extrabold uppercase text-slate-500">
+                      Transport Movement #{idx + 1}
+                    </span>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => cloneTransport(tr)}
+                        className="text-xs font-bold text-blue-600 hover:underline"
+                      >
+                        + Clone
+                      </button>
+                      {transports.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTransports((prev) =>
+                              prev.filter((row) => row.id !== tr.id)
+                            )
+                          }
+                          className="text-xs font-bold text-rose-600 hover:underline"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="sm:col-span-3">
-                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                      Transporter
-                    </label>
-                    <input
-                      type="text"
-                      list="dv-transporters"
-                      value={tr.transporter}
-                      onChange={(e) =>
-                        updateTransport(tr.id, {
-                          transporter: e.target.value.toUpperCase(),
-                        })
-                      }
-                      className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold uppercase outline-none"
-                    />
-                  </div>
-                  <div className="sm:col-span-3">
-                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                      Transport Type
-                    </label>
-                    <select
-                      value={tr.transportType}
-                      onChange={(e) =>
-                        updateTransport(tr.id, {
-                          transportType: e.target.value,
-                        })
-                      }
-                      className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
-                    >
-                      {DETAILED_VOUCHER_TRANSPORT_TYPES.map((tt) => (
-                        <option key={tt} value={tt}>
-                          {tt}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+                    {/* Sector / Trip Type Dropdown */}
+                    <div className="lg:col-span-5">
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                        Sector / Trip Type (All Sectors List)
+                      </label>
+                      <select
+                        value={tr.sector || ''}
+                        onChange={(e) =>
+                          handleTransportSectorSelect(tr.id, e.target.value)
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
+                      >
+                        <option value="">Select Sector...</option>
+                        {DETAILED_VOUCHER_TRANSPORT_SECTORS.map((sec) => (
+                          <option key={sec.label} value={sec.label}>
+                            {sec.label}
+                          </option>
+                        ))}
+                        <option value="CUSTOM">
+                          Other / Custom Single Route...
                         </option>
-                      ))}
-                    </select>
+                        <option value="MULTI_SECTOR">
+                          MULTI-SECTOR (Multiple Sectors in Single Row)
+                        </option>
+                      </select>
+                    </div>
+
+                    <div className="lg:col-span-3">
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                        Vehicle
+                      </label>
+                      <select
+                        value={tr.vehicle || 'Car'}
+                        onChange={(e) =>
+                          updateTransport(tr.id, { vehicle: e.target.value })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
+                      >
+                        {DETAILED_VOUCHER_TRANSPORT_VEHICLES.map((v) => (
+                          <option key={v} value={v}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="lg:col-span-1">
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                        Qty
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={tr.numVehicles ?? 1}
+                        onChange={(e) =>
+                          updateTransport(tr.id, {
+                            numVehicles: Math.max(1, Number(e.target.value) || 1),
+                          })
+                        }
+                        className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-center outline-none"
+                      />
+                    </div>
+
+                    <div className="lg:col-span-3">
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                        Movement / Travel Date
+                      </label>
+                      <input
+                        type="date"
+                        value={tr.travelDate}
+                        onChange={(e) =>
+                          updateTransport(tr.id, { travelDate: e.target.value })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
+                      />
+                    </div>
                   </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                      Description
-                    </label>
-                    <input
-                      type="text"
-                      value={tr.description}
-                      onChange={(e) =>
-                        updateTransport(tr.id, { description: e.target.value })
-                      }
-                      className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
-                    />
+
+                  {/* Custom Sector Label */}
+                  {tr.sector === 'CUSTOM' && (
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                        Custom Sector / Route Name
+                      </label>
+                      <input
+                        type="text"
+                        value={tr.customLabel || ''}
+                        onChange={(e) =>
+                          updateTransport(tr.id, { customLabel: e.target.value })
+                        }
+                        placeholder="e.g. Makkah Hotel → Taif → Makkah"
+                        className="w-full px-3 py-2 rounded-lg border border-blue-300 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
+                      />
+                    </div>
+                  )}
+
+                  {/* Multi-Sector Builder */}
+                  {tr.isMultiSector && (
+                    <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] font-extrabold uppercase text-indigo-700 dark:text-indigo-300">
+                          Multi-Sector Route Templates & Segments
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateTransport(tr.id, {
+                              subSectors: [
+                                ...(tr.subSectors || []),
+                                { route: '', date: tr.travelDate || '', note: '' },
+                              ],
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-bold hover:bg-indigo-700"
+                        >
+                          + Add Sector Line
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {DETAILED_VOUCHER_MULTI_SECTOR_TEMPLATES.map((tpl) => (
+                          <button
+                            key={tpl.label}
+                            type="button"
+                            onClick={() =>
+                              updateTransport(tr.id, {
+                                subSectors: tpl.routes.map((route) => ({
+                                  route,
+                                  date: tr.travelDate || '',
+                                  note: '',
+                                })),
+                              })
+                            }
+                            className="px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold hover:bg-indigo-100"
+                          >
+                            {tpl.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {(tr.subSectors || []).map((sub, sIdx) => (
+                          <div
+                            key={sIdx}
+                            className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                          >
+                            <input
+                              type="text"
+                              value={sub.route}
+                              onChange={(e) => {
+                                const next = [...(tr.subSectors || [])];
+                                next[sIdx] = { ...next[sIdx], route: e.target.value };
+                                updateTransport(tr.id, { subSectors: next });
+                              }}
+                              placeholder="Route (e.g. JED → MAK)"
+                              className="sm:col-span-5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold outline-none"
+                            />
+                            <input
+                              type="date"
+                              value={sub.date}
+                              onChange={(e) => {
+                                const next = [...(tr.subSectors || [])];
+                                next[sIdx] = { ...next[sIdx], date: e.target.value };
+                                updateTransport(tr.id, { subSectors: next });
+                              }}
+                              className="sm:col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold outline-none"
+                            />
+                            <input
+                              type="text"
+                              value={sub.note}
+                              onChange={(e) => {
+                                const next = [...(tr.subSectors || [])];
+                                next[sIdx] = { ...next[sIdx], note: e.target.value };
+                                updateTransport(tr.id, { subSectors: next });
+                              }}
+                              placeholder="Hotel / Flight note"
+                              className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = (tr.subSectors || []).filter(
+                                  (_, i) => i !== sIdx
+                                );
+                                updateTransport(tr.id, { subSectors: next });
+                              }}
+                              className="sm:col-span-1 text-center text-rose-500 font-bold text-xs"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Transporter, Type, Driver Details & Vendor Confirmation */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                        Transporter
+                      </label>
+                      <input
+                        type="text"
+                        list="dv-transporters"
+                        value={tr.transporter}
+                        onChange={(e) =>
+                          updateTransport(tr.id, {
+                            transporter: e.target.value.toUpperCase(),
+                          })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold uppercase outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                        Transport Type
+                      </label>
+                      <select
+                        value={tr.transportType}
+                        onChange={(e) =>
+                          updateTransport(tr.id, {
+                            transportType: e.target.value,
+                          })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
+                      >
+                        {DETAILED_VOUCHER_TRANSPORT_TYPES.map((tt) => (
+                          <option key={tt} value={tt}>
+                            {tt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                        Driver Name
+                      </label>
+                      <input
+                        type="text"
+                        value={tr.driverName || ''}
+                        onChange={(e) =>
+                          updateTransport(tr.id, { driverName: e.target.value })
+                        }
+                        placeholder="Driver full name"
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                        Driver Contact / Mobile
+                      </label>
+                      <input
+                        type="text"
+                        value={tr.driverContact || ''}
+                        onChange={(e) =>
+                          updateTransport(tr.id, { driverContact: e.target.value })
+                        }
+                        placeholder="+966 5X XXX XXXX"
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
+                      />
+                    </div>
                   </div>
-                  <div className="sm:col-span-1 flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setTransports((prev) =>
-                          prev.filter((row) => row.id !== tr.id)
-                        )
-                      }
-                      className="p-2 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg"
-                      title="Remove transport row"
-                    >
-                      ✕
-                    </button>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                    <div className="sm:col-span-4">
+                      <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(tr.transportBooked)}
+                          onChange={(e) =>
+                            updateTransport(tr.id, {
+                              transportBooked: e.target.checked,
+                            })
+                          }
+                          className="w-4 h-4 rounded text-emerald-600"
+                        />
+                        <span>Booking Confirmed with Vendor</span>
+                      </label>
+                    </div>
+                    {tr.transportBooked && (
+                      <div className="sm:col-span-4">
+                        <input
+                          type="text"
+                          list="dv-confirmed-vendors"
+                          value={tr.confirmedVendorName || ''}
+                          onChange={(e) =>
+                            updateTransport(tr.id, {
+                              confirmedVendorName: e.target.value,
+                            })
+                          }
+                          placeholder="Select/type Confirmed Vendor..."
+                          className="w-full px-2.5 py-2 rounded-lg border border-emerald-300 bg-white dark:bg-slate-900 text-xs font-bold outline-none"
+                        />
+                      </div>
+                    )}
+                    <div className={tr.transportBooked ? 'sm:col-span-4' : 'sm:col-span-8'}>
+                      <input
+                        type="text"
+                        value={tr.description}
+                        onChange={(e) =>
+                          updateTransport(tr.id, { description: e.target.value })
+                        }
+                        placeholder="Pickup/Drop hotel notes or description..."
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* G. FLIGHT DETAILS */}
+          {/* H. TICKET & FLIGHT DETAILS (FULL TICKET VOUCHER PARITY) */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-5 shadow-sm">
             <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 border-b border-slate-100 dark:border-slate-800 pb-2.5">
-              G. Flight Details (Connecting Segments Supported)
+              H. Ticket & Flight Details (Ticket Voucher Parity + Connecting Segments)
             </h3>
 
+            <datalist id="dv-airlines">
+              {DETAILED_VOUCHER_AIRLINES.map((air) => (
+                <option key={air} value={air} />
+              ))}
+            </datalist>
             <datalist id="dv-flight-sectors">
               {DETAILED_VOUCHER_FLIGHT_SECTORS.map((sec) => (
                 <option key={sec} value={sec} />
               ))}
             </datalist>
+
+            {/* Master Ticket Details Box */}
+            <div className="p-3.5 rounded-xl bg-cyan-50/50 dark:bg-cyan-950/20 border border-cyan-200/80 dark:border-cyan-800/40 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Airline
+                </label>
+                <input
+                  type="text"
+                  list="dv-airlines"
+                  value={ticketDetails.airline}
+                  onChange={(e) =>
+                    setTicketDetails((prev) => ({
+                      ...prev,
+                      airline: e.target.value.toUpperCase(),
+                    }))
+                  }
+                  placeholder="e.g. PIA, SAUDIA"
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold uppercase outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  PNR / E-Ticket #
+                </label>
+                <input
+                  type="text"
+                  value={ticketDetails.pnrOrTicketNo}
+                  onChange={(e) =>
+                    setTicketDetails((prev) => ({
+                      ...prev,
+                      pnrOrTicketNo: e.target.value.toUpperCase(),
+                    }))
+                  }
+                  placeholder="e.g. 125-1234567890"
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-bold uppercase outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Overall Ticket Sector
+                </label>
+                <input
+                  type="text"
+                  list="dv-flight-sectors"
+                  value={ticketDetails.sector}
+                  onChange={(e) =>
+                    setTicketDetails((prev) => ({
+                      ...prev,
+                      sector: e.target.value.toUpperCase(),
+                    }))
+                  }
+                  placeholder="e.g. ISB-JED-ISB"
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold uppercase outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Lead Passenger Name
+                </label>
+                <input
+                  type="text"
+                  value={ticketDetails.passengerName}
+                  onChange={(e) =>
+                    setTicketDetails((prev) => ({
+                      ...prev,
+                      passengerName: e.target.value,
+                    }))
+                  }
+                  placeholder="Optional if same as Family Head"
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Lead Passport #
+                </label>
+                <input
+                  type="text"
+                  value={ticketDetails.passportNumber}
+                  onChange={(e) =>
+                    setTicketDetails((prev) => ({
+                      ...prev,
+                      passportNumber: e.target.value.toUpperCase(),
+                    }))
+                  }
+                  placeholder="Optional"
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono uppercase outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Ticket Baggage / Notes
+                </label>
+                <input
+                  type="text"
+                  value={ticketDetails.notes}
+                  onChange={(e) =>
+                    setTicketDetails((prev) => ({
+                      ...prev,
+                      notes: e.target.value,
+                    }))
+                  }
+                  placeholder="e.g. 30KG + 7KG Hand Carry"
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs outline-none"
+                />
+              </div>
+            </div>
 
             {(['departure', 'arrival'] as const).map((dir) => {
               const list = dir === 'departure' ? departureFlights : arrivalFlights;
@@ -1494,10 +2553,27 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                             })
                           }
                           placeholder="PK-778"
-                          className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold uppercase outline-none"
+                          className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold uppercase outline-none"
                         />
                       </div>
-                      <div className="sm:col-span-3">
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Airline
+                        </label>
+                        <input
+                          type="text"
+                          list="dv-airlines"
+                          value={fl.airline || ''}
+                          onChange={(e) =>
+                            updateFlight(fl.id, {
+                              airline: e.target.value.toUpperCase(),
+                            })
+                          }
+                          placeholder="PIA"
+                          className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold uppercase outline-none"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
                         <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
                           Sector
                         </label>
@@ -1511,12 +2587,12 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                             })
                           }
                           placeholder="ISB-MED"
-                          className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold uppercase outline-none"
+                          className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold uppercase outline-none"
                         />
                       </div>
-                      <div className="sm:col-span-3">
+                      <div className="sm:col-span-2">
                         <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                          Departure Date & Time
+                          Departure Date/Time
                         </label>
                         <input
                           type="datetime-local"
@@ -1524,12 +2600,12 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                           onChange={(e) =>
                             updateFlight(fl.id, { depDatetime: e.target.value })
                           }
-                          className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold outline-none"
+                          className="w-full px-1.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold outline-none"
                         />
                       </div>
-                      <div className="sm:col-span-3">
+                      <div className="sm:col-span-2">
                         <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                          Arrival Date & Time
+                          Arrival Date/Time
                         </label>
                         <input
                           type="datetime-local"
@@ -1537,7 +2613,22 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                           onChange={(e) =>
                             updateFlight(fl.id, { arrDatetime: e.target.value })
                           }
-                          className="w-full px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold outline-none"
+                          className="w-full px-1.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold outline-none"
+                        />
+                      </div>
+                      <div className="sm:col-span-1">
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          PNR
+                        </label>
+                        <input
+                          type="text"
+                          value={fl.pnr || ''}
+                          onChange={(e) =>
+                            updateFlight(fl.id, {
+                              pnr: e.target.value.toUpperCase(),
+                            })
+                          }
+                          className="w-full px-1.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono uppercase outline-none"
                         />
                       </div>
                       <div className="sm:col-span-1 flex justify-end">
@@ -1561,11 +2652,11 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
             })}
           </div>
 
-          {/* H. SPECIAL INSTRUCTIONS & I. URDU TERMS */}
+          {/* I. SPECIAL INSTRUCTIONS & J. URDU TERMS */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-5 shadow-sm">
             <div>
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 mb-2">
-                H. Special Instructions
+                I. Special Instructions
               </h3>
               <textarea
                 rows={3}
@@ -1580,7 +2671,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                    I. Terms & Instructions (Urdu RTL)
+                    J. Terms & Instructions (Urdu RTL)
                   </h3>
                   <p className="text-[11px] text-slate-500">
                     Loaded from Control Panel template; customize for this voucher below.
@@ -1672,19 +2763,17 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
             <div className="bg-slate-100 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-2xl p-3">
               <div className="flex items-center justify-between px-1 pb-2">
                 <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  Live A4 Voucher Preview
+                  Live A4 Single-Page Preview
                 </span>
                 <span className="text-[10px] font-bold text-slate-400">
                   Auto-updates as you type
                 </span>
               </div>
-              <div className="overflow-auto max-h-[80vh] rounded-xl bg-white border border-slate-200">
+              <div className="overflow-auto max-h-[82vh] rounded-xl bg-white border border-slate-200 p-1">
                 <div
                   style={{
                     width: '794px',
-                    transform: 'scale(0.56)',
-                    transformOrigin: 'top left',
-                    marginBottom: '-480px',
+                    zoom: 0.56,
                   }}
                 >
                   <DetailedVoucherDocument
