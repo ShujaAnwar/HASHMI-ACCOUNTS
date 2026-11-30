@@ -33,6 +33,8 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [usingLocalFallback, setUsingLocalFallback] = useState<boolean>(false);
+  const [syncErrorMsg, setSyncErrorMsg] = useState<string | null>(null);
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
 
   const [viewMode, setViewMode] = useState<'LIST' | 'FORM'>('LIST');
   const [editingVoucher, setEditingVoucher] = useState<DetailedVoucher | null>(
@@ -82,12 +84,14 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
     setLoading(true);
     try {
       const [accs, list] = await Promise.all([
-        getAccounts(),
+        getAccounts(true),
         DetailedVoucherService.getAll(),
       ]);
       setAccounts(accs);
       setVouchers(list);
       setUsingLocalFallback(DetailedVoucherService.isUsingLocalFallback());
+      setSyncErrorMsg(DetailedVoucherService.getLastSyncError());
+      setPendingSyncCount(DetailedVoucherService.getPendingSyncCount());
     } finally {
       setLoading(false);
     }
@@ -320,6 +324,12 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
           setViewMode('LIST');
           setEditingVoucher(null);
           setIsDuplicating(false);
+          setSearchTerm('');
+          setFilterTypeLabel('');
+          setFilterCustomerId('');
+          setFilterVendorId('');
+          setFilterDateFrom('');
+          setFilterDateTo('');
           await loadData();
           setInspectingVoucher(saved);
           showToast(`Voucher ${saved.voucherNo} saved.`);
@@ -341,16 +351,16 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
         </div>
       )}
 
-      {/* Supabase SQL migration notice when running on local fallback */}
-      {usingLocalFallback && (
+      {/* Supabase SQL migration / sync notice when running on local fallback or pending sync */}
+      {(usingLocalFallback || pendingSyncCount > 0) && (
         <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
           <div className="text-xs text-amber-900 dark:text-amber-200">
             <strong className="uppercase tracking-wide">
-              Cloud Database Sync Pending:
+              Cloud Database Sync Pending{pendingSyncCount > 0 ? ` (${pendingSyncCount})` : ''}:
             </strong>{' '}
-            Detailed Vouchers are currently saved in browser storage. Run the
-            new Detailed Voucher SQL in Supabase (or Control Panel Diagnostics)
-            to sync across all devices.
+            Detailed Vouchers are saved in browser storage so nothing is lost.
+            {syncErrorMsg ? ` (${syncErrorMsg})` : ''} Run the Detailed Voucher
+            SQL in Supabase SQL Editor to sync across all devices.
           </div>
           <button
             type="button"

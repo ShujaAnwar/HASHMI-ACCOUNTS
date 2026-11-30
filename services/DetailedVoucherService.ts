@@ -19,6 +19,7 @@ import {
 } from '../utils/detailedVoucherDefaults';
 
 const LOCAL_STORAGE_KEY = 'tlp_detailed_vouchers_v1';
+const PENDING_SYNC_KEY = 'tlp_detailed_vouchers_pending_sync_v1';
 
 const isMissingTableError = (err: any): boolean => {
   if (!err) return false;
@@ -70,6 +71,55 @@ const writeLocalVouchers = (items: DetailedVoucher[]): void => {
   } catch (e) {
     console.warn('Unable to cache detailed vouchers locally:', e);
   }
+};
+
+const readPendingSyncMap = (): Record<string, string> => {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(PENDING_SYNC_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const markPendingSync = (id: string, reason: string): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    const map = readPendingSyncMap();
+    map[id] = reason || 'Pending cloud sync';
+    localStorage.setItem(PENDING_SYNC_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+const clearPendingSync = (id: string): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    const map = readPendingSyncMap();
+    if (id in map) {
+      delete map[id];
+      localStorage.setItem(PENDING_SYNC_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+const extractMissingColumnName = (err: any): string | null => {
+  const msg = String(err?.message || '') + ' ' + String(err?.details || '');
+  const pgrstMatch = msg.match(/Could not find the '([^']+)' column/i);
+  if (pgrstMatch) return pgrstMatch[1];
+  const pgQuoteMatch = msg.match(/column "([^"]+)" of relation/i);
+  if (pgQuoteMatch) return pgQuoteMatch[1];
+  const pgDotMatch = msg.match(/column [a-z0-9_]+\.([a-z0-9_]+) does not exist/i);
+  if (pgDotMatch) return pgDotMatch[1];
+  const pgPlainMatch = msg.match(/column ([a-z0-9_]+) does not exist/i);
+  if (pgPlainMatch) return pgPlainMatch[1];
+  return null;
 };
 
 const mapRowToDetailedVoucher = (
@@ -236,10 +286,19 @@ const mapRowToDetailedVoucher = (
 };
 
 let localFallbackActive = false;
+let lastSyncError: string | null = null;
 
 export const DetailedVoucherService = {
   isUsingLocalFallback(): boolean {
     return localFallbackActive;
+  },
+
+  getLastSyncError(): string | null {
+    return lastSyncError;
+  },
+
+  getPendingSyncCount(): number {
+    return Object.keys(readPendingSyncMap()).length;
   },
 
   async getCurrentStaffEmail(): Promise<string> {
@@ -254,13 +313,23 @@ export const DetailedVoucherService = {
   async getAll(): Promise<DetailedVoucher[]> {
     const localRecords = readLocalVouchers();
     const localMap = new Map(localRecords.map((r) => [r.id, r]));
+    const pendingMap = readPendingSyncMap();
 
     try {
-      const { data: vouchersData, error: vErr } = await supabase
+      let { data: vouchersData, error: vErr } = await supabase
         .from('detailed_vouchers')
         .select('*')
         .order('date', { ascending: false })
         .order('created_at', { ascending: false });
+
+      if (vErr && isMissingColumnError(vErr)) {
+        const retry = await supabase
+          .from('detailed_vouchers')
+          .select('*')
+          .order('date', { ascending: false });
+        vouchersData = retry.data;
+        vErr = retry.error;
+      }
 
       if (vErr) {
         if (isMissingTableError(vErr)) {
@@ -275,17 +344,30 @@ export const DetailedVoucherService = {
         return localRecords;
       }
 
-      const ids = vouchersData.map((v: any) => v.id);
-      const [mutRes, accRes, trnRes, fltRes] = await Promise.all([
-        supabase.from('voucher_mutamers').select('*').in('voucher_id', ids),
-        supabase.from('voucher_accommodations').select('*').in('voucher_id', ids),
-        supabase.from('voucher_transports').select('*').in('voucher_id', ids),
-        supabase.from('voucher_flights').select('*').in('voucher_id', ids),
-      ]);
+      const ids = vouchersData.map((v: any) => v.id).filter(Boolean);
+      const mutRows: any[] = [];
+      const accRows: any[] = [];
+      const trnRows: any[] = [];
+      const fltRows: any[] = [];
 
-      const groupByVoucher = (rows: any[] | null) => {
+      const CHUNK_SIZE = 100;
+      for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+        const chunk = ids.slice(i, i + CHUNK_SIZE);
+        const [mutRes, accRes, trnRes, fltRes] = await Promise.all([
+          supabase.from('voucher_mutamers').select('*').in('voucher_id', chunk),
+          supabase.from('voucher_accommodations').select('*').in('voucher_id', chunk),
+          supabase.from('voucher_transports').select('*').in('voucher_id', chunk),
+          supabase.from('voucher_flights').select('*').in('voucher_id', chunk),
+        ]);
+        if (mutRes.data) mutRows.push(...mutRes.data);
+        if (accRes.data) accRows.push(...accRes.data);
+        if (trnRes.data) trnRows.push(...trnRes.data);
+        if (fltRes.data) fltRows.push(...fltRes.data);
+      }
+
+      const groupByVoucher = (rows: any[]) => {
         const map = new Map<string, any[]>();
-        (rows || []).forEach((r) => {
+        rows.forEach((r) => {
           const list = map.get(r.voucher_id) || [];
           list.push(r);
           map.set(r.voucher_id, list);
@@ -293,10 +375,10 @@ export const DetailedVoucherService = {
         return map;
       };
 
-      const mutMap = groupByVoucher(mutRes.data);
-      const accMap = groupByVoucher(accRes.data);
-      const trnMap = groupByVoucher(trnRes.data);
-      const fltMap = groupByVoucher(fltRes.data);
+      const mutMap = groupByVoucher(mutRows);
+      const accMap = groupByVoucher(accRows);
+      const trnMap = groupByVoucher(trnRows);
+      const fltMap = groupByVoucher(fltRows);
 
       const mapped = vouchersData.map((row: any) =>
         mapRowToDetailedVoucher(
@@ -309,8 +391,22 @@ export const DetailedVoucherService = {
         )
       );
 
-      writeLocalVouchers(mapped);
-      return mapped;
+      // Clear pending flag for any record confirmed present in Supabase
+      const remoteIds = new Set(mapped.map((m) => m.id));
+      mapped.forEach((m) => clearPendingSync(m.id));
+
+      // Preserve any locally saved records still pending cloud sync so they never vanish from the table
+      const pendingLocalRecords = localRecords.filter(
+        (r) => !remoteIds.has(r.id) && Boolean(pendingMap[r.id])
+      );
+
+      const merged = [...pendingLocalRecords, ...mapped];
+      if (pendingLocalRecords.length > 0 && !lastSyncError) {
+        lastSyncError = pendingMap[pendingLocalRecords[0].id] || null;
+      }
+
+      writeLocalVouchers(merged);
+      return merged;
     } catch (err) {
       console.warn('DetailedVoucherService.getAll fallback:', err);
       localFallbackActive = true;
@@ -793,6 +889,7 @@ export const DetailedVoucherService = {
     const record: DetailedVoucher = {
       ...payload,
       id,
+      voucherDate: payload.voucherDate || now.split('T')[0],
       voucherNo: payload.voucherNo.trim().toUpperCase(),
       createdBy: payload.createdBy || userEmail,
       createdAt: payload.createdAt || now,
@@ -803,6 +900,7 @@ export const DetailedVoucherService = {
     // Always persist to local cache first so UI stays fast & resilient
     const existingLocal = readLocalVouchers().filter((v) => v.id !== id);
     writeLocalVouchers([record, ...existingLocal]);
+    lastSyncError = null;
 
     try {
       const parentPayloadFull: any = {
@@ -835,29 +933,54 @@ export const DetailedVoucherService = {
         updated_at: now,
       };
 
-      let { error: parentErr } = await supabase
-        .from('detailed_vouchers')
-        .upsert(parentPayloadFull);
+      const LEGACY_REMOVABLE_KEYS = [
+        'booking_ref',
+        'visa_details',
+        'ticket_details',
+        'currency',
+        'roe',
+        'customer_amount',
+        'vendor_amount',
+        'income_account_id',
+        'show_rates_on_document',
+      ];
 
-      if (parentErr && isMissingColumnError(parentErr)) {
-        // Fallback if database hasn't run new ALTER TABLE columns yet
-        const legacyParent = { ...parentPayloadFull };
-        delete legacyParent.booking_ref;
-        delete legacyParent.visa_details;
-        delete legacyParent.ticket_details;
-        delete legacyParent.currency;
-        delete legacyParent.roe;
-        delete legacyParent.customer_amount;
-        delete legacyParent.vendor_amount;
-        delete legacyParent.income_account_id;
-        delete legacyParent.show_rates_on_document;
-        const retryParent = await supabase.from('detailed_vouchers').upsert(legacyParent);
-        parentErr = retryParent.error;
+      let currentPayload: Record<string, any> = { ...parentPayloadFull };
+      let parentErr: any = null;
+
+      for (let attempt = 0; attempt < 15; attempt++) {
+        const res = await supabase
+          .from('detailed_vouchers')
+          .upsert(currentPayload);
+        parentErr = res.error;
+        if (!parentErr) break;
+        if (!isMissingColumnError(parentErr)) break;
+
+        const missingCol = extractMissingColumnName(parentErr);
+        if (missingCol && missingCol in currentPayload) {
+          const next = { ...currentPayload };
+          delete next[missingCol];
+          currentPayload = next;
+          continue;
+        }
+
+        // If exact column name wasn't parsed, strip all known newer columns once
+        let strippedAny = false;
+        const next = { ...currentPayload };
+        for (const k of LEGACY_REMOVABLE_KEYS) {
+          if (k in next) {
+            delete next[k];
+            strippedAny = true;
+          }
+        }
+        if (!strippedAny) break;
+        currentPayload = next;
       }
 
       if (parentErr) {
         if (isMissingTableError(parentErr)) {
           localFallbackActive = true;
+          markPendingSync(record.id, parentErr.message || 'Table not created yet');
           await this.syncLedgerEntries(record, previousVoucherNo);
           return record;
         }
@@ -865,6 +988,7 @@ export const DetailedVoucherService = {
       }
 
       localFallbackActive = false;
+      clearPendingSync(record.id);
 
       // Replace child tables transactionally for this voucher_id
       await Promise.all([
@@ -880,9 +1004,31 @@ export const DetailedVoucherService = {
         legacyMapper: (r: any) => any
       ) => {
         if (fullRows.length === 0) return;
-        const { error } = await supabase.from(table).insert(fullRows);
-        if (error && isMissingColumnError(error)) {
-          await supabase.from(table).insert(fullRows.map(legacyMapper));
+        let rowsToInsert = fullRows;
+        let usedLegacyMapper = false;
+
+        for (let attempt = 0; attempt < 12; attempt++) {
+          const { error } = await supabase.from(table).insert(rowsToInsert);
+          if (!error) return;
+          if (!isMissingColumnError(error)) {
+            console.warn(`Child table ${table} insert error:`, error);
+            return;
+          }
+          const missingCol = extractMissingColumnName(error);
+          if (missingCol && missingCol in rowsToInsert[0]) {
+            rowsToInsert = rowsToInsert.map((r) => {
+              const copy = { ...r };
+              delete copy[missingCol];
+              return copy;
+            });
+            continue;
+          }
+          if (!usedLegacyMapper) {
+            usedLegacyMapper = true;
+            rowsToInsert = fullRows.map(legacyMapper);
+            continue;
+          }
+          return;
         }
       };
 
@@ -1002,11 +1148,14 @@ export const DetailedVoucherService = {
           ({ airline: _a, pnr: _p, ...rest }) => rest
         ),
       ]);
-    } catch (err) {
+    } catch (err: any) {
+      const errMsg = err?.message || String(err || 'Cloud sync failed');
+      lastSyncError = errMsg;
+      markPendingSync(record.id, errMsg);
       if (isMissingTableError(err)) {
         localFallbackActive = true;
       } else {
-        console.warn('Supabase detailed voucher save warning (saved locally):', err);
+        console.warn('Supabase detailed voucher save warning (saved locally, pending sync):', err);
       }
     }
 
@@ -1020,6 +1169,7 @@ export const DetailedVoucherService = {
 
     const remaining = readLocalVouchers().filter((v) => v.id !== id);
     writeLocalVouchers(remaining);
+    clearPendingSync(id);
 
     try {
       if (!targetVoucherNo) {

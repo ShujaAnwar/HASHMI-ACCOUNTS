@@ -147,8 +147,8 @@ const Vouchers: React.FC<VouchersProps> = ({ config, refreshKey: globalRefreshKe
 
   const fetchVoucherData = useCallback(async () => {
     const [accs, vchs] = await Promise.all([
-      getAccounts(),
-      getVouchers()
+      getAccounts(true),
+      getVouchers(true)
     ]);
     setAccounts(accs);
     setAllVouchers(vchs);
