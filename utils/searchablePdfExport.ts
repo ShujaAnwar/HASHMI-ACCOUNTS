@@ -830,17 +830,35 @@ export const generateSearchableDashboardMetricsPdf = ({
   return { doc, fileName, blob };
 };
 
+export interface VectorPrintOptions {
+  orientation?: 'portrait' | 'landscape';
+  marginTopBottomMm?: number;
+  marginLeftRightMm?: number;
+  compactVertical?: boolean;
+}
+
 /**
  * Clean Print/Save-as-PDF helper using an isolated hidden iframe.
  * Triggers native browser print where "Save as PDF" produces a 100% Vector,
  * Ctrl+F searchable PDF with exact visual styles, borders, and colors!
  */
-export const printElementAsVectorPdf = (element: HTMLElement, title: string = 'Document') => {
+export const printElementAsVectorPdf = (
+  element: HTMLElement,
+  title: string = 'Document',
+  options: VectorPrintOptions = {}
+) => {
+  const {
+    orientation = 'landscape',
+    marginTopBottomMm = 10,
+    marginLeftRightMm = 8,
+    compactVertical = false,
+  } = options;
+
   const printIframe = document.createElement('iframe');
   printIframe.style.position = 'fixed';
   printIframe.style.left = '-10000px';
   printIframe.style.top = '0';
-  printIframe.style.width = '1100px';
+  printIframe.style.width = '1122px';
   printIframe.style.height = '850px';
   printIframe.style.border = '0';
   printIframe.style.opacity = '0';
@@ -862,6 +880,45 @@ export const printElementAsVectorPdf = (element: HTMLElement, title: string = 'D
 
   const safeTitle = String(title || 'Document').replace(/[<>]/g, '');
 
+  const compactCss = compactVertical
+    ? `
+          #vector-print-wrapper {
+            padding: 0 !important;
+            margin: 0 auto !important;
+          }
+          #vector-print-wrapper > div:first-child {
+            margin-top: 0 !important;
+            margin-bottom: 6px !important;
+            padding-top: 0 !important;
+          }
+          #vector-print-wrapper > div:nth-child(2) {
+            padding-top: 6px !important;
+            margin-bottom: 8px !important;
+          }
+          #vector-print-wrapper > div:nth-child(3) {
+            margin-bottom: 8px !important;
+          }
+          #vector-print-wrapper > div:last-child {
+            margin-top: 6px !important;
+            margin-bottom: 0 !important;
+            padding: 12px 16px !important;
+          }
+          #vector-print-wrapper > div:last-child h3 {
+            margin-bottom: 10px !important;
+          }
+          #vector-print-wrapper > div:last-child .mb-8 {
+            margin-bottom: 10px !important;
+          }
+          tfoot {
+            display: table-row-group !important;
+          }
+      `
+    : `
+          tfoot {
+            display: table-footer-group !important;
+          }
+      `;
+
   iframeDoc.open();
   iframeDoc.write(`
     <!DOCTYPE html>
@@ -872,8 +929,8 @@ export const printElementAsVectorPdf = (element: HTMLElement, title: string = 'D
         ${styleTags}
         <style>
           @page {
-            size: A4 landscape;
-            margin: 10mm 8mm;
+            size: A4 ${orientation};
+            margin: ${marginTopBottomMm}mm ${marginLeftRightMm}mm;
           }
           html, body {
             background: white !important;
@@ -905,9 +962,7 @@ export const printElementAsVectorPdf = (element: HTMLElement, title: string = 'D
           thead {
             display: table-header-group !important;
           }
-          tfoot {
-            display: table-footer-group !important;
-          }
+          ${compactCss}
         </style>
       </head>
       <body>
@@ -924,11 +979,12 @@ export const printElementAsVectorPdf = (element: HTMLElement, title: string = 'D
       iframeDoc.documentElement.classList.remove('dark');
       const wrapper = iframeDoc.getElementById('vector-print-wrapper') as HTMLElement | null;
       if (wrapper) {
-        // Printable A4 landscape width with 8mm left+right margins = 281mm (~1062px)
-        const printableLandscapeWidthPx = (281 * 96) / 25.4;
+        const pageWidthMm = orientation === 'portrait' ? 210 : 297;
+        const printableWidthMm = pageWidthMm - marginLeftRightMm * 2;
+        const printableWidthPx = (printableWidthMm * 96) / 25.4;
         const contentWidth = Math.max(wrapper.scrollWidth, wrapper.getBoundingClientRect().width);
-        if (contentWidth > printableLandscapeWidthPx) {
-          const fitZoom = Math.max(0.55, (printableLandscapeWidthPx - 6) / contentWidth);
+        if (contentWidth > printableWidthPx) {
+          const fitZoom = Math.max(0.45, (printableWidthPx - 6) / contentWidth);
           (wrapper.style as any).zoom = fitZoom.toFixed(4);
         }
       }

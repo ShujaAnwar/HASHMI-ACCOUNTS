@@ -871,11 +871,11 @@ import { supabase } from '../services/supabase';
           try {
             const fileName = `Ledger_${selectedAccount.name.replace(/\s+/g, '_')}_${formatDate(new Date())}.pdf`;
             const opt = {
-              margin: 0,
+              margin: 2,
               filename: fileName,
               image: { type: 'jpeg', quality: 0.98 },
               html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff', width: 1122 },
-              jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
+              jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
               pagebreak: { mode: ['css', 'legacy'] }
             };
             // @ts-ignore
@@ -893,7 +893,13 @@ import { supabase } from '../services/supabase';
       if (!pdfRef.current || !selectedAccount) return;
       printElementAsVectorPdf(
         pdfRef.current,
-        `Ledger_${selectedAccount.name.replace(/\s+/g, '_')}_${formatDate(new Date())}`
+        `Ledger_${selectedAccount.name.replace(/\s+/g, '_')}_${formatDate(new Date())}`,
+        {
+          orientation: 'portrait',
+          marginTopBottomMm: 2,
+          marginLeftRightMm: 4,
+          compactVertical: true,
+        }
       );
     };
 
@@ -1526,13 +1532,13 @@ import { supabase } from '../services/supabase';
 
             {renderMobileLedger()}
 
-            <div className="hidden md:flex justify-center items-start py-6 bg-slate-100/30 dark:bg-slate-950/20 rounded-xl overflow-x-auto min-h-screen">
+            <div className="hidden md:flex justify-center items-start py-6 print:py-0 print:min-h-0 print:bg-white print:block print:overflow-visible bg-slate-100/30 dark:bg-slate-950/20 rounded-xl overflow-x-auto min-h-screen">
               <div 
                 ref={pdfRef} 
-                className="bg-white text-[#0f172a] font-inter w-[297mm] mx-auto p-[5mm] box-border overflow-visible flex flex-col items-center"
-                style={{ minHeight: 'auto', width: '297mm', position: 'relative', margin: '0 auto' }}
+                className="bg-white text-[#0f172a] font-inter w-[297mm] min-w-[297mm] print:min-w-0 mx-auto p-[5mm] print:p-0 print:w-full box-border overflow-visible flex flex-col items-center"
+                style={{ minHeight: 'auto', position: 'relative', margin: '0 auto' }}
               >
-                <div className="w-full mb-4 flex flex-col items-center text-center">
+                <div className="w-full mb-4 print:mb-1 flex flex-col items-center text-center">
                   <h1 className="text-[32px] font-black tracking-tighter uppercase leading-none text-[#0f172a] mb-1">
                     {config.companyName}
                   </h1>
@@ -1543,7 +1549,7 @@ import { supabase } from '../services/supabase';
                   </div>
                 </div>
 
-                <div className="w-full mb-4 border-t border-slate-100 pt-4 flex flex-col items-center text-center">
+                <div className="w-full mb-4 print:mb-2 print:pt-1.5 border-t border-slate-100 pt-4 flex flex-col items-center text-center">
                   <h2 className="text-[18px] font-black uppercase text-[#0f172a] tracking-tight mb-0.5">
                     {type ? (type === AccountType.VENDOR ? 'VENDOR' : 'CUSTOMER') : 'GENERAL'} LEDGER STATEMENT
                   </h2>
