@@ -1,6 +1,8 @@
 import { supabase } from './supabase';
 import { invalidateDbCache } from './db';
 import {
+  Account,
+  AccountType,
   Currency,
   DetailedVoucher,
   DetailedVoucherAccommodation,
@@ -321,10 +323,12 @@ let autoSyncInProgress = false;
 
 const upsertVoucherRecordToCloud = async (
   record: DetailedVoucher
-): Promise<void> => {
+): Promise<string> => {
   const now = record.updatedAt || new Date().toISOString();
-  const parentPayloadFull: any = {
-    id: record.id,
+  let effectiveId = record.id;
+
+  const buildParentPayload = (targetId: string): Record<string, any> => ({
+    id: targetId,
     voucher_no: record.voucherNo,
     manual_no: record.manualNo || null,
     booking_ref: record.bookingRef || null,
@@ -351,7 +355,7 @@ const upsertVoucherRecordToCloud = async (
     audit_log: record.auditLog,
     created_by: record.createdBy,
     updated_at: now,
-  };
+  });
 
   const LEGACY_REMOVABLE_KEYS = [
     'booking_ref',
@@ -365,15 +369,37 @@ const upsertVoucherRecordToCloud = async (
     'show_rates_on_document',
   ];
 
-  let currentPayload: Record<string, any> = { ...parentPayloadFull };
+  let currentPayload: Record<string, any> = buildParentPayload(effectiveId);
   let parentErr: any = null;
+  let adoptedExistingId = false;
 
-  for (let attempt = 0; attempt < 20; attempt++) {
+  for (let attempt = 0; attempt < 22; attempt++) {
     const res = await supabase
       .from('detailed_vouchers')
       .upsert(currentPayload);
     parentErr = res.error;
     if (!parentErr) break;
+
+    const code = String(parentErr.code || '').toUpperCase();
+    const msg = String(parentErr.message || '').toLowerCase();
+    if (
+      !adoptedExistingId &&
+      (code === '23505' || msg.includes('voucher_no'))
+    ) {
+      const { data: existingByNo } = await supabase
+        .from('detailed_vouchers')
+        .select('id')
+        .ilike('voucher_no', record.voucherNo)
+        .limit(1)
+        .maybeSingle();
+      if (existingByNo?.id) {
+        adoptedExistingId = true;
+        effectiveId = existingByNo.id;
+        currentPayload = { ...currentPayload, id: effectiveId };
+        continue;
+      }
+    }
+
     if (!isMissingColumnError(parentErr)) break;
 
     const missingCol = extractMissingColumnName(parentErr);
@@ -401,10 +427,10 @@ const upsertVoucherRecordToCloud = async (
   }
 
   await Promise.all([
-    supabase.from('voucher_mutamers').delete().eq('voucher_id', record.id),
-    supabase.from('voucher_accommodations').delete().eq('voucher_id', record.id),
-    supabase.from('voucher_transports').delete().eq('voucher_id', record.id),
-    supabase.from('voucher_flights').delete().eq('voucher_id', record.id),
+    supabase.from('voucher_mutamers').delete().eq('voucher_id', effectiveId),
+    supabase.from('voucher_accommodations').delete().eq('voucher_id', effectiveId),
+    supabase.from('voucher_transports').delete().eq('voucher_id', effectiveId),
+    supabase.from('voucher_flights').delete().eq('voucher_id', effectiveId),
   ]);
 
   const saveChildSafe = async (
@@ -445,7 +471,7 @@ const upsertVoucherRecordToCloud = async (
     saveChildSafe(
       'voucher_mutamers',
       (record.mutamers || []).map((m, idx) => ({
-        voucher_id: record.id,
+        voucher_id: effectiveId,
         sort_order: idx,
         passport: (m.passportNo || '').trim().toUpperCase(),
         name: (m.mutamerName || '').trim(),
@@ -462,7 +488,7 @@ const upsertVoucherRecordToCloud = async (
     saveChildSafe(
       'voucher_accommodations',
       (record.accommodations || []).map((a, idx) => ({
-        voucher_id: record.id,
+        voucher_id: effectiveId,
         sort_order: idx,
         city: a.city,
         country: a.country || 'Saudi Arabia',
@@ -502,7 +528,7 @@ const upsertVoucherRecordToCloud = async (
     saveChildSafe(
       'voucher_transports',
       (record.transports || []).map((t, idx) => ({
-        voucher_id: record.id,
+        voucher_id: effectiveId,
         sort_order: idx,
         travel_date: t.travelDate || null,
         sector: t.sector || '',
@@ -544,7 +570,7 @@ const upsertVoucherRecordToCloud = async (
     saveChildSafe(
       'voucher_flights',
       (record.flights || []).map((f, idx) => ({
-        voucher_id: record.id,
+        voucher_id: effectiveId,
         sort_order: idx,
         direction: f.direction,
         flight_no: f.flightNo,
@@ -557,6 +583,8 @@ const upsertVoucherRecordToCloud = async (
       ({ airline: _a, pnr: _p, ...rest }) => rest
     ),
   ]);
+
+  return effectiveId;
 };
 
 export const DetailedVoucherService = {
@@ -609,8 +637,15 @@ export const DetailedVoucherService = {
 
       for (const rec of candidates) {
         try {
-          await upsertVoucherRecordToCloud(rec);
+          const effectiveId = await upsertVoucherRecordToCloud(rec);
           clearPendingSync(rec.id);
+          if (effectiveId && effectiveId !== rec.id) {
+            const updatedLocal = readLocalVouchers().map((item) =>
+              item.id === rec.id ? { ...item, id: effectiveId } : item
+            );
+            writeLocalVouchers(updatedLocal);
+            clearPendingSync(effectiveId);
+          }
           synced++;
         } catch (err: any) {
           failed++;
@@ -646,7 +681,7 @@ export const DetailedVoucherService = {
         .from('ledger_entries')
         .select('voucher_num')
         .is('voucher_id', null)
-        .ilike('description', '[DV]%')
+        .ilike('description', '%[DV]%')
         .limit(500);
       if (error || !data) return [];
       const missing = new Set<string>();
@@ -659,6 +694,282 @@ export const DetailedVoucherService = {
       return Array.from(missing);
     } catch {
       return [];
+    }
+  },
+
+  async recoverMissingVouchersFromLedger(
+    accounts: Account[]
+  ): Promise<{ recovered: number; error?: string }> {
+    try {
+      const [{ data: ledgerRows, error: ledErr }, { data: existingRows, error: exErr }] =
+        await Promise.all([
+          supabase
+            .from('ledger_entries')
+            .select('*')
+            .is('voucher_id', null)
+            .ilike('description', '%[DV]%')
+            .order('date', { ascending: false })
+            .limit(1000),
+          supabase.from('detailed_vouchers').select('id, voucher_no'),
+        ]);
+
+      if (ledErr) return { recovered: 0, error: ledErr.message };
+      if (exErr) return { recovered: 0, error: exErr.message };
+
+      const existingNos = new Set(
+        (existingRows || [])
+          .map((r: any) => String(r.voucher_no || '').trim().toUpperCase())
+          .filter(Boolean)
+      );
+
+      const grouped = new Map<string, any[]>();
+      (ledgerRows || []).forEach((row: any) => {
+        const vn = String(row.voucher_num || '').trim().toUpperCase();
+        if (!vn || vn === '-' || existingNos.has(vn)) return;
+        const list = grouped.get(vn) || [];
+        list.push(row);
+        grouped.set(vn, list);
+      });
+
+      if (grouped.size === 0) return { recovered: 0 };
+
+      const accMap = new Map(accounts.map((a) => [a.id, a]));
+      const userEmail = await this.getCurrentStaffEmail();
+      const now = new Date().toISOString();
+      let recovered = 0;
+
+      for (const [voucherNo, rows] of grouped.entries()) {
+        let customerId = '';
+        let vendorId = '';
+        let incomeAccountId = '';
+        let customerAmount = 0;
+        let vendorAmount = 0;
+        let familyHead = '';
+        let voucherDate = rows[0]?.date || now.split('T')[0];
+
+        const hotelMap = new Map<string, DetailedVoucherAccommodation>();
+        const transportMap = new Map<string, DetailedVoucherTransport>();
+        let visaDetails: DetailedVoucher['visaDetails'];
+        let ticketDetails: DetailedVoucher['ticketDetails'];
+
+        rows.forEach((r: any) => {
+          const acc = accMap.get(r.account_id);
+          const dr = Number(r.debit) || 0;
+          const cr = Number(r.credit) || 0;
+          const desc = String(r.description || '');
+          const isMargin = desc.startsWith('Margin |');
+
+          if (acc?.type === AccountType.CUSTOMER || (!acc && dr > 0 && !isMargin)) {
+            if (!customerId) customerId = r.account_id;
+            customerAmount += dr - cr;
+          } else if (acc?.type === AccountType.VENDOR || (!acc && cr > 0 && !isMargin)) {
+            if (!vendorId) vendorId = r.account_id;
+            vendorAmount += cr - dr;
+          } else if (acc?.type === AccountType.REVENUE || isMargin) {
+            if (!incomeAccountId) incomeAccountId = r.account_id;
+          }
+
+          if (isMargin) return;
+
+          const rateMatch = desc.match(/\|\s*Rate:\s*([0-9.]+)/i);
+          const roeMatch = desc.match(/\|\s*ROE:\s*([0-9.]+)/i);
+          const parsedRate = rateMatch ? Number(rateMatch[1]) || 0 : 0;
+          const parsedRoe = roeMatch ? Number(roeMatch[1]) || 1 : 1;
+
+          if (desc.startsWith('[DV] Hotel:')) {
+            const parts = desc.replace('[DV] Hotel:', '').split('|').map((s) => s.trim());
+            if (!familyHead && parts[0]) familyHead = parts[0];
+            const hotelName = parts[1] || 'Hotel';
+            const rmNtMatch = (parts[2] || '').match(/(\d+)\s*Rm\s*[×x]\s*(\d+)\s*Nts/i);
+            const rooms = rmNtMatch ? Number(rmNtMatch[1]) || 1 : 1;
+            const nights = rmNtMatch ? Number(rmNtMatch[2]) || 0 : 0;
+            const key = `${hotelName}|${rooms}|${nights}`;
+            const existing = hotelMap.get(key) || {
+              id: generateUuid(),
+              city: hotelName.toLowerCase().includes('madina') ? 'Madinah' : 'Makkah',
+              country: 'Saudi Arabia',
+              hotelName,
+              orSimilar: false,
+              view: 'Standard',
+              meal: 'RO',
+              meals: ['Room Only'],
+              confirmationNo: '',
+              roomType: 'Sharing (Gender)',
+              numRooms: rooms,
+              adults: 2,
+              children: 0,
+              checkInTimeNote: '4:00 PM - 06:00 PM',
+              checkin: '',
+              checkout: '',
+              nights,
+              customerRate: 0,
+              vendorRate: 0,
+              roe: parsedRoe,
+              vendorId: '',
+            };
+            if (dr > 0) existing.customerRate = parsedRate;
+            if (cr > 0) {
+              existing.vendorRate = parsedRate;
+              existing.vendorId = r.account_id;
+            }
+            hotelMap.set(key, existing);
+          } else if (desc.startsWith('[DV] Transport:')) {
+            const parts = desc.replace('[DV] Transport:', '').split('|').map((s) => s.trim());
+            if (!familyHead && parts[0]) familyHead = parts[0];
+            const secMatch = (parts[1] || '').match(/^(.+?)\s*\((.+?)\s*[×x]\s*(\d+)\)$/);
+            const sector = secMatch ? secMatch[1].trim() : parts[1] || '';
+            const vehicle = secMatch ? secMatch[2].trim() : 'Car';
+            const numVehicles = secMatch ? Number(secMatch[3]) || 1 : 1;
+            const key = `${sector}|${vehicle}|${numVehicles}`;
+            const existing = transportMap.get(key) || {
+              id: generateUuid(),
+              travelDate: voucherDate,
+              sector,
+              customLabel: '',
+              vehicle,
+              numVehicles,
+              isMultiSector: false,
+              subSectors: [],
+              transporter: 'COMPANY TRANSPORT',
+              transportType: 'Company Transport',
+              driverName: '',
+              driverContact: '',
+              transportBooked: false,
+              confirmedVendorName: '',
+              description: sector,
+              customerRate: 0,
+              vendorRate: 0,
+              roe: parsedRoe,
+              vendorId: '',
+            };
+            if (dr > 0) existing.customerRate = parsedRate;
+            if (cr > 0) {
+              existing.vendorRate = parsedRate;
+              existing.vendorId = r.account_id;
+            }
+            transportMap.set(key, existing);
+          } else if (desc.startsWith('[DV] Visa:')) {
+            const parts = desc.replace('[DV] Visa:', '').split('|').map((s) => s.trim());
+            if (!familyHead && parts[0]) familyHead = parts[0];
+            const vMatch = (parts[1] || '').match(/^(.+?)\s*[×x]\s*(\d+)\s*Pax/i);
+            visaDetails = visaDetails || {
+              sendToEmbassy: true,
+              visaType: vMatch ? vMatch[1].trim() : 'Umrah Visa',
+              embassyNotes: '',
+              defaultCheckInDate: '',
+              defaultKsaArrivalTime: '',
+              defaultCheckOutDate: '',
+              defaultDurationOfStay: 0,
+              quantity: vMatch ? Number(vMatch[2]) || 1 : 1,
+              customerRate: 0,
+              vendorRate: 0,
+              roe: parsedRoe,
+              applicants: [],
+            };
+            if (dr > 0) visaDetails.customerRate = parsedRate;
+            if (cr > 0) {
+              visaDetails.vendorRate = parsedRate;
+              visaDetails.vendorId = r.account_id;
+            }
+          } else if (desc.startsWith('[DV] Ticket:')) {
+            const parts = desc.replace('[DV] Ticket:', '').split('|').map((s) => s.trim());
+            if (!familyHead && parts[0]) familyHead = parts[0];
+            const qtyMatch = desc.match(/[×x]\s*(\d+)/);
+            const pnrPart = parts.find((p) => p.startsWith('PNR:'));
+            ticketDetails = ticketDetails || {
+              airline: parts[1] || '',
+              sector: parts[2] && !parts[2].startsWith('PNR:') ? parts[2].replace(/[×x]\s*\d+/, '').trim() : '',
+              pnrOrTicketNo: pnrPart ? pnrPart.replace('PNR:', '').replace(/[×x]\s*\d+/, '').trim() : '',
+              passengerName: familyHead || '',
+              passportNumber: '',
+              notes: '',
+              quantity: qtyMatch ? Number(qtyMatch[1]) || 1 : 1,
+              customerRate: 0,
+              vendorRate: 0,
+              roe: parsedRoe,
+            };
+            if (dr > 0) ticketDetails.customerRate = parsedRate;
+            if (cr > 0) {
+              ticketDetails.vendorRate = parsedRate;
+              ticketDetails.vendorId = r.account_id;
+            }
+          } else if (desc.startsWith('[DV] ')) {
+            const parts = desc.replace('[DV] ', '').split('|').map((s) => s.trim());
+            if (!familyHead && parts[0] && !parts[0].includes('Adjustment:')) {
+              familyHead = parts[0];
+            }
+          }
+        });
+
+        const record: DetailedVoucher = {
+          id: generateUuid(),
+          voucherNo,
+          manualNo: '',
+          bookingRef: '',
+          voucherDate,
+          customerId,
+          vendorId,
+          brandName: 'Hashmi Travel Solutions',
+          typeLabel: 'ALL IN ONE TRAVEL VOUCHER',
+          packageName: '',
+          packageCode: '',
+          whatsapp: '',
+          familyHead: familyHead || voucherNo,
+          status: 'Draft',
+          specialInstructions: '',
+          termsList: DEFAULT_DETAILED_VOUCHER_URDU_TERMS,
+          mutamers: familyHead
+            ? [
+                {
+                  id: generateUuid(),
+                  passportNo: '',
+                  mutamerName: familyHead,
+                  gender: 'M',
+                  paxType: 'Adult',
+                  bed: 'Yes',
+                  mofaNo: '',
+                  grpNo: '0',
+                  visaNo: '',
+                  pnr: ticketDetails?.pnrOrTicketNo || '',
+                },
+              ]
+            : [],
+          accommodations: Array.from(hotelMap.values()),
+          transports: Array.from(transportMap.values()),
+          visaDetails,
+          ticketDetails,
+          flights: [],
+          currency: Currency.PKR,
+          roe: 1,
+          customerAmount: Math.round(customerAmount * 100) / 100,
+          vendorAmount: Math.round(vendorAmount * 100) / 100,
+          incomeAccountId: incomeAccountId || undefined,
+          showRatesOnDocument: false,
+          auditLog: [
+            {
+              id: generateUuid(),
+              timestamp: now,
+              action: 'CREATE',
+              user: userEmail,
+              summary: 'Recovered from posted [DV] ledger entries',
+            },
+          ],
+          createdBy: userEmail,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        await upsertVoucherRecordToCloud(record);
+        const curLocal = readLocalVouchers().filter(
+          (v) => v.voucherNo.toUpperCase() !== voucherNo
+        );
+        writeLocalVouchers([record, ...curLocal]);
+        recovered++;
+      }
+
+      return { recovered };
+    } catch (err: any) {
+      return { recovered: 0, error: err?.message || String(err) };
     }
   },
 

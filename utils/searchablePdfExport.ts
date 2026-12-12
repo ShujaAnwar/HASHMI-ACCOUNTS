@@ -838,12 +838,13 @@ export const generateSearchableDashboardMetricsPdf = ({
 export const printElementAsVectorPdf = (element: HTMLElement, title: string = 'Document') => {
   const printIframe = document.createElement('iframe');
   printIframe.style.position = 'fixed';
-  printIframe.style.right = '0';
-  printIframe.style.bottom = '0';
-  printIframe.style.width = '0';
-  printIframe.style.height = '0';
+  printIframe.style.left = '-10000px';
+  printIframe.style.top = '0';
+  printIframe.style.width = '1100px';
+  printIframe.style.height = '850px';
   printIframe.style.border = '0';
   printIframe.style.opacity = '0';
+  printIframe.style.pointerEvents = 'none';
   printIframe.style.zIndex = '-9999';
 
   document.body.appendChild(printIframe);
@@ -859,20 +860,22 @@ export const printElementAsVectorPdf = (element: HTMLElement, title: string = 'D
     .map(el => el.outerHTML)
     .join('\n');
 
+  const safeTitle = String(title || 'Document').replace(/[<>]/g, '');
+
   iframeDoc.open();
   iframeDoc.write(`
     <!DOCTYPE html>
     <html>
       <head>
         <meta charset="utf-8" />
-        <title>${title}</title>
+        <title>${safeTitle}</title>
         ${styleTags}
         <style>
           @page {
             size: A4 landscape;
-            margin: 8mm;
+            margin: 10mm 8mm;
           }
-          body {
+          html, body {
             background: white !important;
             color: #0f172a !important;
             font-family: 'Inter', sans-serif !important;
@@ -880,9 +883,16 @@ export const printElementAsVectorPdf = (element: HTMLElement, title: string = 'D
             print-color-adjust: exact !important;
             margin: 0 !important;
             padding: 0 !important;
+            width: 100% !important;
+            height: auto !important;
+            overflow: visible !important;
           }
-          .no-print {
+          .no-print, .no-print * {
             display: none !important;
+          }
+          .overflow-x-auto, .overflow-y-auto, .overflow-hidden {
+            overflow: visible !important;
+            max-height: none !important;
           }
           table {
             width: 100% !important;
@@ -901,7 +911,7 @@ export const printElementAsVectorPdf = (element: HTMLElement, title: string = 'D
         </style>
       </head>
       <body>
-        <div style="width: 100%; max-width: 100%; margin: 0 auto;">
+        <div id="vector-print-wrapper" style="width: 100%; max-width: 100%; margin: 0 auto; background: #ffffff;">
           ${element.innerHTML}
         </div>
       </body>
@@ -909,7 +919,26 @@ export const printElementAsVectorPdf = (element: HTMLElement, title: string = 'D
   `);
   iframeDoc.close();
 
-  setTimeout(() => {
+  setTimeout(async () => {
+    try {
+      iframeDoc.documentElement.classList.remove('dark');
+      const wrapper = iframeDoc.getElementById('vector-print-wrapper') as HTMLElement | null;
+      if (wrapper) {
+        // Printable A4 landscape width with 8mm left+right margins = 281mm (~1062px)
+        const printableLandscapeWidthPx = (281 * 96) / 25.4;
+        const contentWidth = Math.max(wrapper.scrollWidth, wrapper.getBoundingClientRect().width);
+        if (contentWidth > printableLandscapeWidthPx) {
+          const fitZoom = Math.max(0.55, (printableLandscapeWidthPx - 6) / contentWidth);
+          (wrapper.style as any).zoom = fitZoom.toFixed(4);
+        }
+      }
+      if ((iframeDoc as any).fonts?.ready) {
+        await (iframeDoc as any).fonts.ready;
+      }
+    } catch {
+      // Ignore pre-print measurement errors
+    }
+
     try {
       printIframe.contentWindow?.focus();
       printIframe.contentWindow?.print();
@@ -921,7 +950,7 @@ export const printElementAsVectorPdf = (element: HTMLElement, title: string = 'D
         if (document.body.contains(printIframe)) {
           document.body.removeChild(printIframe);
         }
-      }, 3000);
+      }, 4000);
     }
   }, 500);
 };

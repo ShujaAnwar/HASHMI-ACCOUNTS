@@ -17,7 +17,11 @@ import {
   DETAILED_VOUCHER_TYPE_LABELS,
   formatSlashVoucherDate,
 } from '../utils/detailedVoucherDefaults';
-import { downloadPdfBlob, generateA4PdfFromElement } from '../utils/voucherPdf';
+import {
+  downloadPdfBlob,
+  generateA4PdfFromElement,
+  printA4ElementFitToPage,
+} from '../utils/voucherPdf';
 import { getDetailedVoucherVerificationUrl } from '../utils/voucherQrHelper';
 
 interface DetailedVoucherModuleProps {
@@ -85,24 +89,65 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [accs, list] = await Promise.all([
+      const [accs, initialList] = await Promise.all([
         getAccounts(true),
         DetailedVoucherService.getAll(),
       ]);
-      setAccounts(accs);
-      setVouchers(list);
-      setUsingLocalFallback(DetailedVoucherService.isUsingLocalFallback());
-      setSyncErrorMsg(DetailedVoucherService.getLastSyncError());
-      setPendingSyncCount(DetailedVoucherService.getPendingSyncCount());
-      const missingNos =
+      let list = initialList;
+      let pendingCount = DetailedVoucherService.getPendingSyncCount();
+      let syncErr = DetailedVoucherService.getLastSyncError();
+      let missingNos =
         await DetailedVoucherService.getMissingCloudVoucherNumbers(
           list.map((v) => v.voucherNo)
         );
+
+      // If posted [DV] ledger entries exist in Supabase for vouchers not yet in detailed_vouchers,
+      // auto-reconstruct their voucher records so they appear immediately in the live app table.
+      if (missingNos.length > 0 && pendingCount === 0) {
+        const recRes =
+          await DetailedVoucherService.recoverMissingVouchersFromLedger(accs);
+        if (recRes.recovered > 0) {
+          list = await DetailedVoucherService.getAll();
+          pendingCount = DetailedVoucherService.getPendingSyncCount();
+          missingNos =
+            await DetailedVoucherService.getMissingCloudVoucherNumbers(
+              list.map((v) => v.voucherNo)
+            );
+        } else if (recRes.error && !syncErr) {
+          syncErr = recRes.error;
+        }
+      }
+
+      setAccounts(accs);
+      setVouchers(list);
+      setUsingLocalFallback(DetailedVoucherService.isUsingLocalFallback());
+      setSyncErrorMsg(syncErr);
+      setPendingSyncCount(pendingCount);
       setMissingLedgerVoucherNos(missingNos);
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleRecoverFromLedger = async () => {
+    setIsSyncingCloud(true);
+    try {
+      const res =
+        await DetailedVoucherService.recoverMissingVouchersFromLedger(accounts);
+      await loadData();
+      if (res.recovered > 0) {
+        showToast(
+          `Recovered ${res.recovered} detailed voucher(s) from ledger entries.`
+        );
+      } else if (res.error) {
+        showToast(res.error);
+      } else {
+        showToast('No missing detailed vouchers found in ledger.');
+      }
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  };
 
   const handleSyncToCloud = async () => {
     setIsSyncingCloud(true);
@@ -241,7 +286,7 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
       const { blob, fileName } = await generateA4PdfFromElement(
         documentRef.current,
         `${safeName}.pdf`,
-        { preserveMinHeight: false, fitSinglePage: true }
+        { preserveMinHeight: false, fitSinglePage: true, marginMm: 6 }
       );
       downloadPdfBlob(blob, fileName);
       showToast('Single-page A4 PDF downloaded successfully.');
@@ -274,7 +319,7 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
           const { blob, fileName } = await generateA4PdfFromElement(
             documentRef.current,
             `${inspectingVoucher.voucherNo}.pdf`,
-            { preserveMinHeight: false, fitSinglePage: true }
+            { preserveMinHeight: false, fitSinglePage: true, marginMm: 6 }
           );
           const file = new File([blob], fileName, { type: 'application/pdf' });
           if (
@@ -404,6 +449,16 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
                 className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 disabled:opacity-50 transition-colors"
               >
                 {isSyncingCloud ? 'Syncing...' : 'Sync to Cloud'}
+              </button>
+            )}
+            {missingLedgerVoucherNos.length > 0 && (
+              <button
+                type="button"
+                onClick={handleRecoverFromLedger}
+                disabled={isSyncingCloud}
+                className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50 transition-colors"
+              >
+                {isSyncingCloud ? 'Recovering...' : 'Recover from Ledger'}
               </button>
             )}
             <button
@@ -741,8 +796,8 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
 
       {/* A4 DOCUMENT INSPECTOR MODAL */}
       {inspectingVoucher && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/90 backdrop-blur-md md:p-4 overflow-hidden print:p-0 print:bg-white print:block">
-          <div className="bg-white dark:bg-slate-900 w-full md:max-w-5xl h-full md:h-auto md:max-h-[94vh] md:rounded-3xl shadow-2xl flex flex-col print:shadow-none print:rounded-none">
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/90 backdrop-blur-md md:p-4 overflow-hidden print:static print:overflow-visible print:p-0 print:bg-white print:block">
+          <div className="bg-white dark:bg-slate-900 w-full md:max-w-5xl h-full md:h-auto md:max-h-[94vh] md:rounded-3xl shadow-2xl flex flex-col print:max-h-none print:h-auto print:w-full print:max-w-none print:shadow-none print:rounded-none">
             <div className="no-print p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/60">
               <div className="flex items-center gap-2">
                 <span className="font-extrabold text-sm text-slate-900 dark:text-white">
@@ -762,7 +817,20 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() =>
+                    printA4ElementFitToPage(
+                      documentRef.current,
+                      `${inspectingVoucher.voucherNo}-${inspectingVoucher.familyHead || 'Voucher'}`,
+                      {
+                        desktopWidthPx: 794,
+                        marginTopBottomMm: 8,
+                        marginLeftRightMm: 8,
+                        orientation: 'portrait',
+                        fitSinglePage: true,
+                        preserveMinHeight: false,
+                      }
+                    )
+                  }
                   className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700"
                 >
                   Print

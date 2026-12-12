@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { formatCurrency, formatDate, resolveNights } from '../utils/format';
 import DateInput from './DateInput';
 import { AccountType, VoucherType, Currency, Account, Voucher, AppConfig } from '../types';
+import { printA4ElementFitToPage } from '../utils/voucherPdf';
 
 export interface TaskItem {
   id: string;
@@ -322,11 +323,23 @@ export const DailyTaskReport: React.FC<DailyTaskReportProps> = ({
         // @ts-ignore
         await window.html2pdf().set(opt).from(element).save();
       } else {
-        window.print();
+        await printA4ElementFitToPage(element, `Daily_Task_Report_${selectedDate}`, {
+          desktopWidthPx: 794,
+          marginTopBottomMm: 10,
+          marginLeftRightMm: 8,
+          fitSinglePage: false,
+          preserveMinHeight: false
+        });
       }
     } catch (err) {
       console.error("PDF Export Error:", err);
-      window.print();
+      await printA4ElementFitToPage(element, `Daily_Task_Report_${selectedDate}`, {
+        desktopWidthPx: 794,
+        marginTopBottomMm: 10,
+        marginLeftRightMm: 8,
+        fitSinglePage: false,
+        preserveMinHeight: false
+      });
     } finally {
       setIsExporting(false);
     }

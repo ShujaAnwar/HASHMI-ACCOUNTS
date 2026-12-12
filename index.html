@@ -112,34 +112,45 @@
         @media print {
             .no-print, .no-print * { display: none !important; }
             .print-only { display: block !important; }
-            body { 
+            html, body { 
                 background: white !important; 
                 color: black !important; 
                 -webkit-print-color-adjust: exact !important; 
                 print-color-adjust: exact !important; 
                 margin: 0 !important;
                 padding: 0 !important;
+                width: 100% !important;
+                height: auto !important;
+                overflow: visible !important;
                 font-size: 10pt;
             }
-            #root { padding: 0 !important; margin: 0 !important; }
+            #root {
+                padding: 0 !important;
+                margin: 0 !important;
+                height: auto !important;
+                overflow: visible !important;
+            }
             @page { 
                 size: A4;
-                margin: 0; 
+                margin: 8mm; 
             }
             .voucher-page { 
               width: 100% !important;
               max-width: 100% !important;
+              min-height: auto !important;
               margin: 0 !important;
+              box-sizing: border-box !important;
               box-shadow: none !important;
               border: none !important;
               background: white !important;
             }
             .dv-sheet {
-              width: 210mm !important;
+              width: 100% !important;
               max-width: 100% !important;
               min-height: auto !important;
-              padding: 8mm 10mm !important;
+              padding: 2mm 4mm !important;
               margin: 0 auto !important;
+              box-sizing: border-box !important;
               box-shadow: none !important;
               border: none !important;
               background: white !important;

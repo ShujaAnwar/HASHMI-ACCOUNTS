@@ -289,3 +289,210 @@ export const downloadPdfBlob = (blob: Blob, fileName: string): void => {
   document.body.removeChild(link);
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 };
+
+export interface PrintA4Options {
+  desktopWidthPx?: number;
+  marginTopBottomMm?: number;
+  marginLeftRightMm?: number;
+  orientation?: 'portrait' | 'landscape';
+  fitSinglePage?: boolean;
+  preserveMinHeight?: boolean;
+}
+
+/**
+ * Isolated vector print helper that enforces clean top/bottom/side @page margins
+ * and scales the document proportionally so it fits cleanly onto the page without
+ * top/bottom clipping or unwanted page-2 spillover.
+ */
+export const printA4ElementFitToPage = async (
+  sourceElement: HTMLElement | null,
+  title: string = 'Document',
+  options: PrintA4Options = {}
+): Promise<void> => {
+  if (!sourceElement) {
+    window.print();
+    return;
+  }
+
+  const {
+    desktopWidthPx = DEFAULT_A4_WIDTH_PX,
+    marginTopBottomMm = 8,
+    marginLeftRightMm = 8,
+    orientation = 'portrait',
+    fitSinglePage = true,
+    preserveMinHeight = false,
+  } = options;
+
+  try {
+    if ((document as any).fonts?.ready) {
+      await (document as any).fonts.ready;
+    }
+  } catch {
+    // Ignore font readiness issues
+  }
+  await waitForImages(sourceElement);
+
+  const clone = preparePdfClone(sourceElement, desktopWidthPx, preserveMinHeight);
+
+  // Measure natural dimensions at full desktop width
+  const measurer = document.createElement('div');
+  measurer.style.position = 'fixed';
+  measurer.style.left = '-10000px';
+  measurer.style.top = '0';
+  measurer.style.width = `${desktopWidthPx}px`;
+  measurer.style.height = 'auto';
+  measurer.style.margin = '0';
+  measurer.style.padding = '0';
+  measurer.style.opacity = '0';
+  measurer.style.pointerEvents = 'none';
+  measurer.style.background = '#ffffff';
+  measurer.appendChild(clone);
+  document.body.appendChild(measurer);
+
+  let naturalWidth = desktopWidthPx;
+  let naturalHeight = DEFAULT_A4_MIN_HEIGHT_PX;
+  try {
+    await waitForImages(clone);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const rect = clone.getBoundingClientRect();
+    naturalWidth = Math.max(desktopWidthPx, Math.ceil(clone.scrollWidth), Math.ceil(rect.width));
+    naturalHeight = Math.max(
+      Math.ceil(clone.scrollHeight),
+      Math.ceil(rect.height),
+      preserveMinHeight ? DEFAULT_A4_MIN_HEIGHT_PX : 200
+    );
+  } finally {
+    if (measurer.parentNode) {
+      measurer.parentNode.removeChild(measurer);
+    }
+  }
+
+  const pageWidthMm = orientation === 'landscape' ? A4_HEIGHT_MM : A4_WIDTH_MM;
+  const pageHeightMm = orientation === 'landscape' ? A4_WIDTH_MM : A4_HEIGHT_MM;
+  const printableWidthPx = ((pageWidthMm - marginLeftRightMm * 2) * 96) / 25.4;
+  const printableHeightPx = ((pageHeightMm - marginTopBottomMm * 2) * 96) / 25.4;
+
+  // Leave a tiny safety buffer so browser subpixel rounding never spills 1px onto page 2
+  const scaleX = (printableWidthPx - 4) / naturalWidth;
+  const scaleY = fitSinglePage ? (printableHeightPx - 8) / naturalHeight : 1;
+  const scale = Math.min(scaleX, scaleY, 1);
+
+  const scaledWidthPx = Math.floor(naturalWidth * scale);
+  const scaledHeightPx = Math.floor(naturalHeight * scale);
+
+  const printIframe = document.createElement('iframe');
+  printIframe.style.position = 'fixed';
+  printIframe.style.right = '0';
+  printIframe.style.bottom = '0';
+  printIframe.style.width = '0';
+  printIframe.style.height = '0';
+  printIframe.style.border = '0';
+  printIframe.style.opacity = '0';
+  printIframe.style.zIndex = '-9999';
+  document.body.appendChild(printIframe);
+
+  const iframeDoc = printIframe.contentDocument || printIframe.contentWindow?.document;
+  if (!iframeDoc) {
+    if (document.body.contains(printIframe)) {
+      document.body.removeChild(printIframe);
+    }
+    window.print();
+    return;
+  }
+
+  const styleTags = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]'))
+    .map((el) => el.outerHTML)
+    .join('\n');
+
+  const safeTitle = String(title || 'Document').replace(/[<>]/g, '');
+
+  iframeDoc.open();
+  iframeDoc.write(`
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="utf-8" />
+        <title>${safeTitle}</title>
+        ${styleTags}
+        <style>
+          @page {
+            size: A4 ${orientation};
+            margin: ${marginTopBottomMm}mm ${marginLeftRightMm}mm;
+          }
+          html, body {
+            background: #ffffff !important;
+            color: #0f172a !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            width: 100% !important;
+            height: auto !important;
+            overflow: visible !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          .no-print, .no-print * {
+            display: none !important;
+          }
+          .fit-page-frame {
+            width: ${scaledWidthPx}px !important;
+            ${fitSinglePage ? `height: ${scaledHeightPx}px !important; overflow: hidden !important;` : 'height: auto !important; overflow: visible !important;'}
+            margin: 0 auto !important;
+            position: relative !important;
+            background: #ffffff !important;
+            box-sizing: border-box !important;
+          }
+          .fit-page-inner {
+            width: ${naturalWidth}px !important;
+            min-width: ${naturalWidth}px !important;
+            max-width: ${naturalWidth}px !important;
+            ${scale < 1 ? `transform: scale(${scale.toFixed(4)}) !important; transform-origin: top left !important;` : ''}
+            margin: 0 !important;
+            background: #ffffff !important;
+            box-shadow: none !important;
+            border-radius: 0 !important;
+          }
+        </style>
+      </head>
+      <body>
+        <div class="fit-page-frame">
+          <div id="print-mount" class="fit-page-inner"></div>
+        </div>
+      </body>
+    </html>
+  `);
+  iframeDoc.close();
+
+  const mount = iframeDoc.getElementById('print-mount');
+  if (mount) {
+    clone.style.boxShadow = 'none';
+    clone.style.margin = '0';
+    clone.style.width = `${naturalWidth}px`;
+    clone.style.maxWidth = `${naturalWidth}px`;
+    mount.appendChild(iframeDoc.importNode(clone, true));
+  }
+
+  try {
+    if ((iframeDoc as any).fonts?.ready) {
+      await (iframeDoc as any).fonts.ready;
+    }
+  } catch {
+    // Ignore
+  }
+  await waitForImages(iframeDoc.body);
+
+  setTimeout(() => {
+    try {
+      printIframe.contentWindow?.focus();
+      printIframe.contentWindow?.print();
+    } catch (e) {
+      console.warn('Iframe print fallback:', e);
+      window.print();
+    } finally {
+      setTimeout(() => {
+        if (document.body.contains(printIframe)) {
+          document.body.removeChild(printIframe);
+        }
+      }, 4000);
+    }
+  }, 450);
+};

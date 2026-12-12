@@ -223,7 +223,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, conf
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-gray-50 dark:bg-slate-950 transition-colors duration-300 font-inter pb-20 md:pb-0">
+    <div className="min-h-screen flex flex-col bg-gray-50 dark:bg-slate-950 transition-colors duration-300 font-inter pb-20 md:pb-0 print:pb-0 print:bg-white print:min-h-0">
       {showAdminAuth && (
         <AdminAuthModal 
           onSuccess={() => { setIsAdminUnlocked(true); setShowAdminAuth(false); setActiveTab('control'); }}
@@ -383,7 +383,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, conf
         </nav>
 
         {/* Main Content Area */}
-        <main className="flex-1 p-4 md:p-8 overflow-x-hidden md:h-[calc(100vh-48px)] md:overflow-y-auto">
+        <main className="flex-1 p-4 md:p-8 overflow-x-hidden md:h-[calc(100vh-48px)] md:overflow-y-auto print:p-0 print:h-auto print:overflow-visible">
           {children}
         </main>
       </div>

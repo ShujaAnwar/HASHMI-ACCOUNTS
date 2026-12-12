@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Voucher, VoucherType, Currency, AppConfig, Account } from '../types';
 import { decodeVoucherData, VerifiedVoucherPayload } from '../utils/voucherQrHelper';
 import { formatDate, resolveNights } from '../utils/format';
-import { generateA4PdfFromElement } from '../utils/voucherPdf';
+import { generateA4PdfFromElement, printA4ElementFitToPage } from '../utils/voucherPdf';
 import VoucherQRCode from './VoucherQRCode';
 import { getVoucherByIdOrNum, getAccounts, getConfig } from '../services/db';
 import { supabase } from '../services/supabase';
@@ -224,18 +224,31 @@ export const DigitalVoucherVerification: React.FC<DigitalVoucherVerificationProp
         const fileName = `Digital_Voucher_${voucher?.voucherNum || 'Verified'}.pdf`;
         const { doc } = await generateA4PdfFromElement(printRef.current, fileName, {
           desktopWidthPx: 794,
-          marginMm: 6,
+          marginMm: 8,
           preserveMinHeight: false,
+          fitSinglePage: true,
           scale: 2,
           imageQuality: 0.96
         });
         doc.save(fileName);
       } else {
-        window.print();
+        await printA4ElementFitToPage(printRef.current, `Digital_Voucher_${voucher?.voucherNum || 'Verified'}`, {
+          desktopWidthPx: 794,
+          marginTopBottomMm: 8,
+          marginLeftRightMm: 8,
+          fitSinglePage: true,
+          preserveMinHeight: false
+        });
       }
     } catch (e) {
       console.error(e);
-      window.print();
+      await printA4ElementFitToPage(printRef.current, `Digital_Voucher_${voucher?.voucherNum || 'Verified'}`, {
+        desktopWidthPx: 794,
+        marginTopBottomMm: 8,
+        marginLeftRightMm: 8,
+        fitSinglePage: true,
+        preserveMinHeight: false
+      });
     } finally {
       setIsExportingPDF(false);
     }

@@ -17,6 +17,7 @@ import DetailedVoucherVerification from './components/DetailedVoucherVerificatio
 import { AccountType, AppConfig, Voucher, Account } from './types';
 import { getConfig, invalidateDbCache, getAccounts, getVouchers } from './services/db';
 import { invalidateHajiCache } from './services/HajiService';
+import { DetailedVoucherService } from './services/DetailedVoucherService';
 import { supabase } from './services/supabase';
 
 const App: React.FC = () => {
@@ -74,6 +75,7 @@ const App: React.FC = () => {
   useEffect(() => {
     if (isAuthenticated) {
       loadBriefingData();
+      DetailedVoucherService.getAll().catch(() => {});
       // Auto-open briefing if enabled
       const shouldAutoOpen = localStorage.getItem('tlp_auto_open_daily_briefing') !== 'false';
       if (shouldAutoOpen) {

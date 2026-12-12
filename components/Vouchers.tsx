@@ -2,7 +2,7 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { VoucherType, Currency, AccountType, Voucher, VoucherStatus, Account, AppConfig } from '../types';
 import { formatDate, resolveNights } from '../utils/format';
-import { generateA4PdfFromElement, downloadPdfBlob } from '../utils/voucherPdf';
+import { generateA4PdfFromElement, downloadPdfBlob, printA4ElementFitToPage } from '../utils/voucherPdf';
 
 const formatDateLong = (dateStr: string): string => {
   if (!dateStr || dateStr === '-') return '-';
@@ -481,8 +481,9 @@ const Vouchers: React.FC<VouchersProps> = ({ config, refreshKey: globalRefreshKe
       await new Promise(r => setTimeout(r, 120));
       const { doc } = await generateA4PdfFromElement(element, fileName, {
         desktopWidthPx: 794,
-        marginMm: 0,
+        marginMm: 5,
         preserveMinHeight: true,
+        fitSinglePage: true,
         scale: 2,
         imageQuality: 0.96
       });
@@ -505,8 +506,9 @@ const Vouchers: React.FC<VouchersProps> = ({ config, refreshKey: globalRefreshKe
       await new Promise(r => setTimeout(r, 120));
       const { blob } = await generateA4PdfFromElement(element, fileName, {
         desktopWidthPx: 794,
-        marginMm: 0,
+        marginMm: 5,
         preserveMinHeight: true,
+        fitSinglePage: true,
         scale: 2,
         imageQuality: 0.96
       });
@@ -3169,8 +3171,8 @@ const Vouchers: React.FC<VouchersProps> = ({ config, refreshKey: globalRefreshKe
       </div>
 
       {viewingVoucher && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/90 backdrop-blur-xl md:p-4 overflow-hidden print:p-0 print:bg-white print:block">
-          <div className="bg-white dark:bg-slate-900 w-full md:max-w-5xl h-full md:h-auto md:max-h-[92vh] md:rounded-[3rem] shadow-2xl flex flex-col print:shadow-none print:rounded-none">
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/90 backdrop-blur-xl md:p-4 overflow-hidden print:static print:overflow-visible print:p-0 print:bg-white print:block">
+          <div className="bg-white dark:bg-slate-900 w-full md:max-w-5xl h-full md:h-auto md:max-h-[92vh] md:rounded-[3rem] shadow-2xl flex flex-col print:max-h-none print:h-auto print:w-full print:max-w-none print:shadow-none print:rounded-none">
             <div className="no-print p-4 md:p-6 border-b dark:border-slate-800 flex flex-col sm:flex-row justify-between items-center gap-4 bg-slate-50 dark:bg-slate-800/50 shrink-0">
                <div className="flex overflow-x-auto w-full sm:w-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 space-x-2">
                   {!(viewingVoucher.type === VoucherType.RECEIPT || viewingVoucher.type === VoucherType.PAYMENT) && [
@@ -3222,7 +3224,14 @@ const Vouchers: React.FC<VouchersProps> = ({ config, refreshKey: globalRefreshKe
                     <span className="hidden sm:inline">QR Portal</span>
                   </button>
                   <button 
-                    onClick={() => window.print()} 
+                    onClick={() => printA4ElementFitToPage(voucherRef.current, getVoucherFileName(viewingVoucher).replace(/\.pdf$/i, ''), {
+                      desktopWidthPx: 794,
+                      marginTopBottomMm: 8,
+                      marginLeftRightMm: 8,
+                      orientation: 'portrait',
+                      fitSinglePage: true,
+                      preserveMinHeight: true
+                    })} 
                     className="flex-1 sm:flex-none justify-center bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-3 md:py-2 rounded-xl font-black uppercase text-[9px] tracking-widest transition-all flex items-center space-x-1.5 shadow-xl shadow-blue-500/20"
                     title="Print Voucher on Paper / Printer for Customer (Ctrl+P)"
                   >
@@ -3250,11 +3259,11 @@ const Vouchers: React.FC<VouchersProps> = ({ config, refreshKey: globalRefreshKe
                   </button>
                </div>
             </div>
-            <div className="flex-1 overflow-y-auto no-scrollbar print:overflow-visible flex justify-center py-4 md:py-10 bg-slate-50/30 dark:bg-slate-950/20">
+            <div className="flex-1 overflow-y-auto no-scrollbar print:overflow-visible flex justify-center py-4 md:py-10 print:py-0 print:block print:bg-white bg-slate-50/30 dark:bg-slate-950/20">
               <div className="w-full max-w-4xl px-2 sm:px-6 print:px-0 print:max-w-none">
                 <div
                   ref={previewContainerRef}
-                  className={`bg-white shadow-2xl md:rounded-2xl border border-slate-100 overflow-hidden print:shadow-none print:border-none print:p-0 print:rounded-none print:overflow-visible ${
+                  className={`bg-white shadow-2xl md:rounded-2xl border border-slate-100 overflow-hidden print:shadow-none print:border-none print:p-0 print:rounded-none print:overflow-visible print:w-full print:h-auto ${
                     previewScale < 1 ? 'block p-0' : 'flex justify-center p-0 sm:p-2'
                   }`}
                   style={previewScale < 1 && previewContentHeight ? { height: `${Math.ceil(previewContentHeight * previewScale)}px` } : undefined}
