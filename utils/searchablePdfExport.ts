@@ -841,6 +841,8 @@ export interface VectorPrintOptions {
  * Clean Print/Save-as-PDF helper using an isolated hidden iframe.
  * Triggers native browser print where "Save as PDF" produces a 100% Vector,
  * Ctrl+F searchable PDF with exact visual styles, borders, and colors!
+ * Does not lock @page orientation so the user can choose Portrait or Landscape
+ * directly in Print Setup and the layout auto-fits to whichever they select.
  */
 export const printElementAsVectorPdf = (
   element: HTMLElement,
@@ -848,9 +850,8 @@ export const printElementAsVectorPdf = (
   options: VectorPrintOptions = {}
 ) => {
   const {
-    orientation = 'landscape',
-    marginTopBottomMm = 10,
-    marginLeftRightMm = 8,
+    marginTopBottomMm = 8,
+    marginLeftRightMm = 6,
     compactVertical = false,
   } = options;
 
@@ -929,7 +930,6 @@ export const printElementAsVectorPdf = (
         ${styleTags}
         <style>
           @page {
-            size: A4 ${orientation};
             margin: ${marginTopBottomMm}mm ${marginLeftRightMm}mm;
           }
           html, body {
@@ -964,6 +964,7 @@ export const printElementAsVectorPdf = (
           }
           ${compactCss}
         </style>
+        <style id="dynamic-orientation-fit"></style>
       </head>
       <body>
         <div id="vector-print-wrapper" style="width: 100%; max-width: 100%; margin: 0 auto; background: #ffffff;">
@@ -978,15 +979,37 @@ export const printElementAsVectorPdf = (
     try {
       iframeDoc.documentElement.classList.remove('dark');
       const wrapper = iframeDoc.getElementById('vector-print-wrapper') as HTMLElement | null;
-      if (wrapper) {
-        const pageWidthMm = orientation === 'portrait' ? 210 : 297;
-        const printableWidthMm = pageWidthMm - marginLeftRightMm * 2;
-        const printableWidthPx = (printableWidthMm * 96) / 25.4;
-        const contentWidth = Math.max(wrapper.scrollWidth, wrapper.getBoundingClientRect().width);
-        if (contentWidth > printableWidthPx) {
-          const fitZoom = Math.max(0.45, (printableWidthPx - 6) / contentWidth);
-          (wrapper.style as any).zoom = fitZoom.toFixed(4);
-        }
+      const fitStyle = iframeDoc.getElementById('dynamic-orientation-fit') as HTMLStyleElement | null;
+      if (wrapper && fitStyle) {
+        const portraitPrintablePx = ((210 - marginLeftRightMm * 2) * 96) / 25.4;
+        const landscapePrintablePx = ((297 - marginLeftRightMm * 2) * 96) / 25.4;
+
+        printIframe.style.width = `${Math.floor(portraitPrintablePx)}px`;
+        const portraitContentWidth = Math.max(wrapper.scrollWidth, wrapper.getBoundingClientRect().width);
+        const portraitZoom =
+          portraitContentWidth > portraitPrintablePx
+            ? Math.max(0.45, (portraitPrintablePx - 6) / portraitContentWidth)
+            : 1;
+
+        printIframe.style.width = `${Math.floor(landscapePrintablePx)}px`;
+        const landscapeContentWidth = Math.max(wrapper.scrollWidth, wrapper.getBoundingClientRect().width);
+        const landscapeZoom =
+          landscapeContentWidth > landscapePrintablePx
+            ? Math.max(0.45, (landscapePrintablePx - 6) / landscapeContentWidth)
+            : 1;
+
+        fitStyle.textContent = `
+          @media print and (orientation: portrait) {
+            #vector-print-wrapper {
+              zoom: ${portraitZoom.toFixed(4)} !important;
+            }
+          }
+          @media print and (orientation: landscape) {
+            #vector-print-wrapper {
+              zoom: ${landscapeZoom.toFixed(4)} !important;
+            }
+          }
+        `;
       }
       if ((iframeDoc as any).fonts?.ready) {
         await (iframeDoc as any).fonts.ready;

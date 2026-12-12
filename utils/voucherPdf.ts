@@ -367,18 +367,21 @@ export const printA4ElementFitToPage = async (
     }
   }
 
-  const pageWidthMm = orientation === 'landscape' ? A4_HEIGHT_MM : A4_WIDTH_MM;
-  const pageHeightMm = orientation === 'landscape' ? A4_WIDTH_MM : A4_HEIGHT_MM;
-  const printableWidthPx = ((pageWidthMm - marginLeftRightMm * 2) * 96) / 25.4;
-  const printableHeightPx = ((pageHeightMm - marginTopBottomMm * 2) * 96) / 25.4;
+  const pPrintableW = ((A4_WIDTH_MM - marginLeftRightMm * 2) * 96) / 25.4;
+  const pPrintableH = ((A4_HEIGHT_MM - marginTopBottomMm * 2) * 96) / 25.4;
+  const pScaleX = (pPrintableW - 4) / naturalWidth;
+  const pScaleY = fitSinglePage ? (pPrintableH - 8) / naturalHeight : 1;
+  const pScale = Math.min(pScaleX, pScaleY, 1);
+  const pScaledW = Math.floor(naturalWidth * pScale);
+  const pScaledH = Math.floor(naturalHeight * pScale);
 
-  // Leave a tiny safety buffer so browser subpixel rounding never spills 1px onto page 2
-  const scaleX = (printableWidthPx - 4) / naturalWidth;
-  const scaleY = fitSinglePage ? (printableHeightPx - 8) / naturalHeight : 1;
-  const scale = Math.min(scaleX, scaleY, 1);
-
-  const scaledWidthPx = Math.floor(naturalWidth * scale);
-  const scaledHeightPx = Math.floor(naturalHeight * scale);
+  const lPrintableW = ((A4_HEIGHT_MM - marginLeftRightMm * 2) * 96) / 25.4;
+  const lPrintableH = ((A4_WIDTH_MM - marginTopBottomMm * 2) * 96) / 25.4;
+  const lScaleX = (lPrintableW - 4) / naturalWidth;
+  const lScaleY = fitSinglePage ? (lPrintableH - 8) / naturalHeight : 1;
+  const lScale = Math.min(lScaleX, lScaleY, 1);
+  const lScaledW = Math.floor(naturalWidth * lScale);
+  const lScaledH = Math.floor(naturalHeight * lScale);
 
   const printIframe = document.createElement('iframe');
   printIframe.style.position = 'fixed';
@@ -416,7 +419,6 @@ export const printA4ElementFitToPage = async (
         ${styleTags}
         <style>
           @page {
-            size: A4 ${orientation};
             margin: ${marginTopBottomMm}mm ${marginLeftRightMm}mm;
           }
           html, body {
@@ -434,8 +436,6 @@ export const printA4ElementFitToPage = async (
             display: none !important;
           }
           .fit-page-frame {
-            width: ${scaledWidthPx}px !important;
-            ${fitSinglePage ? `height: ${scaledHeightPx}px !important; overflow: hidden !important;` : 'height: auto !important; overflow: visible !important;'}
             margin: 0 auto !important;
             position: relative !important;
             background: #ffffff !important;
@@ -445,11 +445,28 @@ export const printA4ElementFitToPage = async (
             width: ${naturalWidth}px !important;
             min-width: ${naturalWidth}px !important;
             max-width: ${naturalWidth}px !important;
-            ${scale < 1 ? `transform: scale(${scale.toFixed(4)}) !important; transform-origin: top left !important;` : ''}
             margin: 0 !important;
             background: #ffffff !important;
             box-shadow: none !important;
             border-radius: 0 !important;
+          }
+          @media print and (orientation: portrait) {
+            .fit-page-frame {
+              width: ${pScaledW}px !important;
+              ${fitSinglePage ? `height: ${pScaledH}px !important; overflow: hidden !important;` : 'height: auto !important; overflow: visible !important;'}
+            }
+            .fit-page-inner {
+              ${pScale < 1 ? `transform: scale(${pScale.toFixed(4)}) !important; transform-origin: top left !important;` : 'transform: none !important;'}
+            }
+          }
+          @media print and (orientation: landscape) {
+            .fit-page-frame {
+              width: ${lScaledW}px !important;
+              ${fitSinglePage ? `height: ${lScaledH}px !important; overflow: hidden !important;` : 'height: auto !important; overflow: visible !important;'}
+            }
+            .fit-page-inner {
+              ${lScale < 1 ? `transform: scale(${lScale.toFixed(4)}) !important; transform-origin: top left !important;` : 'transform: none !important;'}
+            }
           }
         </style>
       </head>

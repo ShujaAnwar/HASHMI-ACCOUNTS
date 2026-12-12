@@ -895,7 +895,6 @@ import { supabase } from '../services/supabase';
         pdfRef.current,
         `Ledger_${selectedAccount.name.replace(/\s+/g, '_')}_${formatDate(new Date())}`,
         {
-          orientation: 'portrait',
           marginTopBottomMm: 2,
           marginLeftRightMm: 4,
           compactVertical: true,
