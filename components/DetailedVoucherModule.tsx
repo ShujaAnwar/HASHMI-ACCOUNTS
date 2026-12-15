@@ -191,9 +191,24 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
     };
   }, [inspectingVoucher]);
 
+  const getVoucherVendorIds = (v: DetailedVoucher): string[] => {
+    const ids = new Set<string>();
+    if (v.vendorId) ids.add(v.vendorId);
+    (v.accommodations || []).forEach((a) => {
+      if (a.vendorId) ids.add(a.vendorId);
+    });
+    if (v.visaDetails?.vendorId) ids.add(v.visaDetails.vendorId);
+    (v.transports || []).forEach((t) => {
+      if (t.vendorId) ids.add(t.vendorId);
+    });
+    if (v.ticketDetails?.vendorId) ids.add(v.ticketDetails.vendorId);
+    return Array.from(ids);
+  };
+
   const filteredVouchers = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return vouchers.filter((v) => {
+      const voucherVendorIds = getVoucherVendorIds(v);
       if (
         filterTypeLabel &&
         (v.typeLabel || '').toUpperCase() !== filterTypeLabel.toUpperCase()
@@ -201,15 +216,19 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
         return false;
       }
       if (filterCustomerId && v.customerId !== filterCustomerId) return false;
-      if (filterVendorId && v.vendorId !== filterVendorId) return false;
+      if (filterVendorId && !voucherVendorIds.includes(filterVendorId)) {
+        return false;
+      }
       if (filterDateFrom && v.voucherDate < filterDateFrom) return false;
       if (filterDateTo && v.voucherDate > filterDateTo) return false;
 
       if (!q) return true;
       const custName =
         accounts.find((a) => a.id === v.customerId)?.name?.toLowerCase() || '';
-      const vendName =
-        accounts.find((a) => a.id === v.vendorId)?.name?.toLowerCase() || '';
+      const vendNames = voucherVendorIds
+        .map((id) => accounts.find((a) => a.id === id)?.name?.toLowerCase() || '')
+        .filter(Boolean)
+        .join(' ');
       const mutamerMatch = (v.mutamers || []).some(
         (m) =>
           m.mutamerName.toLowerCase().includes(q) ||
@@ -237,7 +256,7 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
         v.familyHead.toLowerCase().includes(q) ||
         v.packageCode.toLowerCase().includes(q) ||
         custName.includes(q) ||
-        vendName.includes(q) ||
+        vendNames.includes(q) ||
         mutamerMatch ||
         hotelMatch ||
         transportMatch ||
@@ -646,7 +665,11 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredVouchers.map((v) => {
                   const cust = accounts.find((a) => a.id === v.customerId);
-                  const vend = accounts.find((a) => a.id === v.vendorId);
+                  const vendorNames = getVoucherVendorIds(v)
+                    .map((id) => accounts.find((a) => a.id === id)?.name)
+                    .filter((name): name is string => Boolean(name));
+                  const vendorLabel =
+                    vendorNames.length > 0 ? vendorNames.join(', ') : 'N/A';
                   const pax = computePaxSummary(v.mutamers || []);
                   const nights = computeTotalNights(v.accommodations || []);
                   const hasVisa =
@@ -692,7 +715,7 @@ const DetailedVoucherModule: React.FC<DetailedVoucherModuleProps> = ({
                           )}
                         </div>
                         <div className="text-[11px] text-slate-400">
-                          V: {vend?.name || 'N/A'}
+                          V: {vendorLabel}
                           {vendPKR > 0 && (
                             <span className="ml-1.5 text-[10px] font-bold text-rose-500 tabular-nums">
                               (Cr {vendPKR.toLocaleString()})

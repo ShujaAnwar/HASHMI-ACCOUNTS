@@ -90,6 +90,7 @@ const createEmptyAccommodation = (): DetailedVoucherAccommodation => ({
   customerRate: 0,
   vendorRate: 0,
   roe: 1,
+  vendorId: '',
 });
 
 const createEmptyTransport = (): DetailedVoucherTransport => ({
@@ -111,6 +112,7 @@ const createEmptyTransport = (): DetailedVoucherTransport => ({
   customerRate: 0,
   vendorRate: 0,
   roe: 1,
+  vendorId: '',
 });
 
 const createEmptyVisaApplicant = (
@@ -140,6 +142,7 @@ const createEmptyVisaDetails = (): DetailedVoucherVisaDetails => ({
   customerRate: 0,
   vendorRate: 0,
   roe: 1,
+  vendorId: '',
   applicants: [],
 });
 
@@ -153,6 +156,7 @@ const createEmptyTicketDetails = (): DetailedVoucherTicketDetails => ({
   customerRate: 0,
   vendorRate: 0,
   roe: 1,
+  vendorId: '',
 });
 
 const createEmptyFlight = (
@@ -416,6 +420,63 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
   const vendorTotalPKR = Math.round((Number(vendorAmount) || 0) * 100) / 100;
   const marginTotalPKR =
     Math.round((customerTotalPKR - vendorTotalPKR) * 100) / 100;
+
+  const primaryVendorName = useMemo(
+    () => vendors.find((v) => v.id === vendorId)?.name || '',
+    [vendors, vendorId]
+  );
+
+  const serviceVendorEmptyLabel = primaryVendorName
+    ? `Default: ${primaryVendorName}`
+    : 'No Vendor Selected';
+  const serviceVendorPlaceholder = primaryVendorName
+    ? `Default (${primaryVendorName})`
+    : 'Select Vendor...';
+
+  const vendorLedgerBreakdown = useMemo(() => {
+    const map = new Map<string, { vendorId: string; name: string; amount: number; services: string[] }>();
+    const addImpact = (vId: string | undefined, amount: number, serviceLabel: string) => {
+      if (amount <= 0) return;
+      const targetId = vId || vendorId || '';
+      const key = targetId || '__UNASSIGNED__';
+      const name = targetId
+        ? vendors.find((v) => v.id === targetId)?.name || 'Unknown Vendor'
+        : 'Unassigned Vendor';
+      const existing = map.get(key) || { vendorId: targetId, name, amount: 0, services: [] };
+      existing.amount = Math.round((existing.amount + amount) * 100) / 100;
+      if (!existing.services.includes(serviceLabel)) {
+        existing.services.push(serviceLabel);
+      }
+      map.set(key, existing);
+    };
+
+    accommodations.forEach((a) => {
+      const rate = Number(a.vendorRate ?? a.customerRate) || 0;
+      if (rate <= 0) return;
+      const rooms = Math.max(1, Number(a.numRooms) || 1);
+      const nFactor = a.nights > 0 ? a.nights : 1;
+      const roe = Number(a.roe) > 0 ? Number(a.roe) : 1;
+      addImpact(a.vendorId, Math.round(rate * rooms * nFactor * roe * 100) / 100, 'Hotel');
+    });
+
+    if (serviceTotals.visaVendor > 0) {
+      addImpact(visaDetails.vendorId, serviceTotals.visaVendor, 'Visa');
+    }
+
+    transports.forEach((t) => {
+      const rate = Number(t.vendorRate ?? t.customerRate) || 0;
+      if (rate <= 0) return;
+      const qty = Math.max(1, Number(t.numVehicles) || 1);
+      const roe = Number(t.roe) > 0 ? Number(t.roe) : 1;
+      addImpact(t.vendorId, Math.round(rate * qty * roe * 100) / 100, 'Transport');
+    });
+
+    if (serviceTotals.ticketVendor > 0) {
+      addImpact(ticketDetails.vendorId, serviceTotals.ticketVendor, 'Ticket');
+    }
+
+    return Array.from(map.values());
+  }, [accommodations, visaDetails, transports, ticketDetails, serviceTotals.visaVendor, serviceTotals.ticketVendor, vendorId, vendors]);
 
   const previewVoucher: DetailedVoucher = useMemo(
     () => ({
@@ -805,8 +866,31 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
     e.preventDefault();
     const nextErrors: string[] = [];
 
+    const activeTransports = transports.filter(
+      (t) =>
+        t.sector?.trim() ||
+        t.transporter.trim() ||
+        t.transportType.trim() ||
+        t.driverName?.trim() ||
+        t.description.trim() ||
+        Number(t.customerRate) > 0 ||
+        Number(t.vendorRate) > 0 ||
+        Boolean(t.vendorId)
+    );
+
+    const serviceVendorIds = [
+      ...accommodations.map((a) => a.vendorId),
+      visaDetails.vendorId,
+      ...activeTransports.map((t) => t.vendorId),
+      ticketDetails.vendorId,
+    ].filter(Boolean) as string[];
+
     if (!customerId) nextErrors.push('Customer selection is mandatory.');
-    if (!vendorId) nextErrors.push('Vendor selection is mandatory.');
+    if (!vendorId && serviceVendorIds.length === 0) {
+      nextErrors.push(
+        'Select a Primary Vendor in Section A or choose a Vendor inside a service section.'
+      );
+    }
     if (!voucherNo.trim()) nextErrors.push('Voucher / Booking No is required.');
 
     const isUnique = await DetailedVoucherService.isVoucherNoUnique(
@@ -855,7 +939,48 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
             );
           }
         }
+        if (
+          (Number(a.customerRate) > 0 || Number(a.vendorRate) > 0) &&
+          !a.vendorId &&
+          !vendorId
+        ) {
+          nextErrors.push(
+            `Hotel #${idx + 1}: Select a Vendor for this hotel (or set a Default Vendor in Section A).`
+          );
+        }
       });
+    }
+
+    if (
+      (Number(visaDetails.customerRate) > 0 || Number(visaDetails.vendorRate) > 0) &&
+      !visaDetails.vendorId &&
+      !vendorId
+    ) {
+      nextErrors.push(
+        'Visa section: Select a Visa Vendor (or set a Default Vendor in Section A).'
+      );
+    }
+
+    activeTransports.forEach((t, idx) => {
+      if (
+        (Number(t.customerRate) > 0 || Number(t.vendorRate) > 0) &&
+        !t.vendorId &&
+        !vendorId
+      ) {
+        nextErrors.push(
+          `Transport #${idx + 1}: Select a Transport Vendor (or set a Default Vendor in Section A).`
+        );
+      }
+    });
+
+    if (
+      (Number(ticketDetails.customerRate) > 0 || Number(ticketDetails.vendorRate) > 0) &&
+      !ticketDetails.vendorId &&
+      !vendorId
+    ) {
+      nextErrors.push(
+        'Ticket section: Select a Ticket Vendor (or set a Default Vendor in Section A).'
+      );
     }
 
     if (nextErrors.length > 0) {
@@ -867,6 +992,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
     setErrors([]);
     setIsSaving(true);
     try {
+      const resolvedPrimaryVendorId = vendorId || serviceVendorIds[0] || '';
       const normalizedAccommodations = validAccs.map((a) => ({
         ...a,
         nights:
@@ -887,7 +1013,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
           bookingRef: bookingRef.trim().toUpperCase(),
           voucherDate,
           customerId,
-          vendorId,
+          vendorId: resolvedPrimaryVendorId,
           brandName: brandName.trim() || config.companyName,
           typeLabel: typeLabel.trim() || 'ALL IN ONE TRAVEL VOUCHER',
           packageName: packageName.trim(),
@@ -900,16 +1026,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
           termsList: termsList.map((t) => t.trim()).filter(Boolean),
           mutamers: validMutamers,
           accommodations: normalizedAccommodations,
-          transports: transports.filter(
-            (t) =>
-              t.sector?.trim() ||
-              t.transporter.trim() ||
-              t.transportType.trim() ||
-              t.driverName?.trim() ||
-              t.description.trim() ||
-              Number(t.customerRate) > 0 ||
-              Number(t.vendorRate) > 0
-          ),
+          transports: activeTransports,
           visaDetails,
           ticketDetails,
           flights: flights.filter(
@@ -1005,13 +1122,13 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
           onSubmit={handleSubmit}
           className={`${showLivePreview ? 'xl:col-span-7' : ''} space-y-6`}
         >
-          {/* A. CUSTOMER & VENDOR SELECTION */}
+          {/* A. CUSTOMER & DEFAULT VENDOR SELECTION */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-sm">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                A. Customer & Vendor Selection (Mandatory)
+                A. Customer & Default Vendor Selection
               </h3>
-              <span className="text-[11px] font-semibold text-rose-600">* Required</span>
+              <span className="text-[11px] font-semibold text-rose-600">* Customer Required</span>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
@@ -1028,14 +1145,14 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
               </div>
               <div>
                 <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1.5">
-                  Vendor / Supplier *
+                  Default / Primary Vendor (Per-Service Fallback)
                 </label>
                 <SearchableAccountSelect
                   accounts={vendors}
                   value={vendorId}
                   onChange={setVendorId}
-                  placeholder="Select Vendor..."
-                  required
+                  placeholder="Select Default Vendor (Optional if set per service)..."
+                  emptyOptionLabel="None (Use Per-Service Vendors Only)"
                 />
               </div>
             </div>
@@ -1177,31 +1294,52 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
               </div>
 
               {(customerTotalPKR > 0 || vendorTotalPKR > 0) && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 rounded-xl bg-slate-900 dark:bg-slate-950 text-white text-xs">
-                  <div>
-                    <span className="block text-[9.5px] uppercase text-slate-400 font-bold">
-                      Customer Ledger Debit
-                    </span>
-                    <span className="font-extrabold text-emerald-400 tabular-nums">
-                      PKR {customerTotalPKR.toLocaleString()} Dr
-                    </span>
+                <div className="p-3 rounded-xl bg-slate-900 dark:bg-slate-950 text-white text-xs space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <span className="block text-[9.5px] uppercase text-slate-400 font-bold">
+                        Customer Ledger Debit
+                      </span>
+                      <span className="font-extrabold text-emerald-400 tabular-nums">
+                        PKR {customerTotalPKR.toLocaleString()} Dr
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[9.5px] uppercase text-slate-400 font-bold">
+                        Vendor Ledger Credit
+                      </span>
+                      <span className="font-extrabold text-rose-400 tabular-nums">
+                        PKR {vendorTotalPKR.toLocaleString()} Cr
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[9.5px] uppercase text-slate-400 font-bold">
+                        Margin / Service Profit
+                      </span>
+                      <span className="font-extrabold text-amber-400 tabular-nums">
+                        PKR {marginTotalPKR.toLocaleString()}
+                      </span>
+                    </div>
                   </div>
-                  <div>
-                    <span className="block text-[9.5px] uppercase text-slate-400 font-bold">
-                      Vendor Ledger Credit
-                    </span>
-                    <span className="font-extrabold text-rose-400 tabular-nums">
-                      PKR {vendorTotalPKR.toLocaleString()} Cr
-                    </span>
-                  </div>
-                  <div>
-                    <span className="block text-[9.5px] uppercase text-slate-400 font-bold">
-                      Margin / Service Profit
-                    </span>
-                    <span className="font-extrabold text-amber-400 tabular-nums">
-                      PKR {marginTotalPKR.toLocaleString()}
-                    </span>
-                  </div>
+                  {vendorLedgerBreakdown.length > 0 && (
+                    <div className="pt-2 border-t border-slate-800 flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="text-[9.5px] uppercase font-extrabold text-slate-400">
+                        Vendor Ledger Split:
+                      </span>
+                      {vendorLedgerBreakdown.map((item) => (
+                        <span
+                          key={item.vendorId || item.name}
+                          className={`px-2 py-0.5 rounded-md font-bold tabular-nums ${
+                            item.vendorId
+                              ? 'bg-slate-800 text-rose-300 border border-slate-700'
+                              : 'bg-amber-950/60 text-amber-300 border border-amber-700'
+                          }`}
+                        >
+                          {item.name} ({item.services.join(', ')}): PKR {item.amount.toLocaleString()} Cr
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1967,9 +2105,24 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                       </div>
                     </div>
 
-                    {/* Hotel Rate, ROE & Total Sub-Bar */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
-                      <div>
+                    {/* Hotel Vendor, Rate, ROE & Total Sub-Bar */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                      <div className="sm:col-span-2 lg:col-span-5">
+                        <label className="block text-[10px] font-bold uppercase text-rose-700 dark:text-rose-400 mb-1">
+                          Hotel Vendor (Ledger A/C)
+                        </label>
+                        <SearchableAccountSelect
+                          accounts={vendors}
+                          value={acc.vendorId || ''}
+                          onChange={(val) =>
+                            updateAccommodation(acc.id, { vendorId: val })
+                          }
+                          placeholder={serviceVendorPlaceholder}
+                          emptyOptionLabel={serviceVendorEmptyLabel}
+                          buttonClassName="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs font-bold outline-none text-slate-800 dark:text-slate-100 transition-all flex items-center justify-between"
+                        />
+                      </div>
+                      <div className="lg:col-span-2">
                         <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
                           Rate (/ Rm / Nt)
                         </label>
@@ -1989,7 +2142,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                           className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums outline-none focus:ring-2 focus:ring-blue-500"
                         />
                       </div>
-                      <div>
+                      <div className="lg:col-span-2">
                         <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
                           ROE
                         </label>
@@ -2007,7 +2160,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                           className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-blue-700 dark:text-blue-300 tabular-nums outline-none focus:ring-2 focus:ring-blue-500"
                         />
                       </div>
-                      <div>
+                      <div className="lg:col-span-3">
                         <label className="block text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400 mb-1">
                           Total (PKR)
                         </label>
@@ -2230,9 +2383,23 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
               </div>
             </div>
 
-            {/* Visa Rate, ROE & Total Sub-Bar */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50">
-              <div>
+            {/* Visa Vendor, Rate, ROE & Total Sub-Bar */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50">
+              <div className="sm:col-span-2 lg:col-span-5">
+                <label className="block text-[10px] font-bold uppercase text-rose-700 dark:text-rose-400 mb-1">
+                  Visa Vendor (Ledger A/C)
+                </label>
+                <SearchableAccountSelect
+                  accounts={vendors}
+                  value={visaDetails.vendorId || ''}
+                  onChange={(val) => updateVisaDefaults({ vendorId: val })}
+                  placeholder={serviceVendorPlaceholder}
+                  emptyOptionLabel={serviceVendorEmptyLabel}
+                  buttonClassName="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs font-bold outline-none text-slate-800 dark:text-slate-100 transition-all flex items-center justify-between"
+                />
+              </div>
+
+              <div className="lg:col-span-2">
                 <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
                   Rate (/ Visa)
                 </label>
@@ -2253,7 +2420,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                 />
               </div>
 
-              <div>
+              <div className="lg:col-span-2">
                 <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
                   ROE
                 </label>
@@ -2272,7 +2439,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                 />
               </div>
 
-              <div>
+              <div className="lg:col-span-3">
                 <label className="block text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400 mb-1">
                   Total (PKR)
                 </label>
@@ -2845,9 +3012,24 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                     </div>
                   </div>
 
-                  {/* Transport Rate, ROE & Total Sub-Bar */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
-                    <div>
+                  {/* Transport Vendor, Rate, ROE & Total Sub-Bar */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                    <div className="sm:col-span-2 lg:col-span-5">
+                      <label className="block text-[10px] font-bold uppercase text-rose-700 dark:text-rose-400 mb-1">
+                        Transport Vendor (Ledger A/C)
+                      </label>
+                      <SearchableAccountSelect
+                        accounts={vendors}
+                        value={tr.vendorId || ''}
+                        onChange={(val) =>
+                          updateTransport(tr.id, { vendorId: val })
+                        }
+                        placeholder={serviceVendorPlaceholder}
+                        emptyOptionLabel={serviceVendorEmptyLabel}
+                        buttonClassName="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs font-bold outline-none text-slate-800 dark:text-slate-100 transition-all flex items-center justify-between"
+                      />
+                    </div>
+                    <div className="lg:col-span-2">
                       <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
                         Rate (/ Vehicle)
                       </label>
@@ -2867,7 +3049,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                         className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums outline-none focus:ring-2 focus:ring-blue-500"
                       />
                     </div>
-                    <div>
+                    <div className="lg:col-span-2">
                       <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
                         ROE
                       </label>
@@ -2885,7 +3067,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                         className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold text-blue-700 dark:text-blue-300 tabular-nums outline-none focus:ring-2 focus:ring-blue-500"
                       />
                     </div>
-                    <div>
+                    <div className="lg:col-span-3">
                       <label className="block text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400 mb-1">
                         Total (PKR)
                       </label>
@@ -3067,9 +3249,28 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                 />
               </div>
 
-              {/* Ticket Rate, ROE & Total Sub-Bar */}
-              <div className="sm:col-span-2 lg:col-span-3 pt-2 border-t border-cyan-200/70 dark:border-cyan-800/50 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                <div>
+              {/* Ticket Vendor, Rate, ROE & Total Sub-Bar */}
+              <div className="sm:col-span-2 lg:col-span-3 pt-2 border-t border-cyan-200/70 dark:border-cyan-800/50 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                <div className="sm:col-span-2 lg:col-span-5">
+                  <label className="block text-[10px] font-bold uppercase text-rose-700 dark:text-rose-400 mb-1">
+                    Ticket Vendor (Ledger A/C)
+                  </label>
+                  <SearchableAccountSelect
+                    accounts={vendors}
+                    value={ticketDetails.vendorId || ''}
+                    onChange={(val) =>
+                      setTicketDetails((prev) => ({
+                        ...prev,
+                        vendorId: val,
+                      }))
+                    }
+                    placeholder={serviceVendorPlaceholder}
+                    emptyOptionLabel={serviceVendorEmptyLabel}
+                    buttonClassName="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs font-bold outline-none text-slate-800 dark:text-slate-100 transition-all flex items-center justify-between"
+                  />
+                </div>
+
+                <div className="lg:col-span-2">
                   <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
                     Rate (/ Ticket)
                   </label>
@@ -3091,7 +3292,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                   />
                 </div>
 
-                <div>
+                <div className="lg:col-span-2">
                   <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
                     ROE
                   </label>
@@ -3111,7 +3312,7 @@ const DetailedVoucherForm: React.FC<DetailedVoucherFormProps> = ({
                   />
                 </div>
 
-                <div>
+                <div className="lg:col-span-3">
                   <label className="block text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400 mb-1">
                     Total (PKR)
                   </label>
