@@ -236,47 +236,96 @@ export const invalidateDbCache = (target?: 'accounts' | 'vouchers' | 'config' | 
     }
   };
 
-  export const getVoucherByIdOrNum = async (idOrNum: string): Promise<Voucher | null> => {
-    if (!idOrNum) return null;
+  export const getAccountBasicById = async (id: string): Promise<Account | null> => {
+    if (!id) return null;
     try {
-      const cleanTarget = decodeURIComponent(idOrNum).trim();
-      // 1. Check cached vouchers if available
-      if (vouchersCache?.data) {
-        const cached = vouchersCache.data.find(v => 
-          (v.id && v.id.toLowerCase() === cleanTarget.toLowerCase()) || 
-          (v.voucherNum && v.voucherNum.toLowerCase() === cleanTarget.toLowerCase())
-        );
-        if (cached) return cached;
-      }
-
-      // 2. Query Supabase
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanTarget);
-      let query = supabase.from('vouchers').select('*');
-      if (isUuid) {
-        query = query.or(`id.eq.${cleanTarget},voucher_num.eq.${cleanTarget}`);
-      } else {
-        query = query.eq('voucher_num', cleanTarget);
-      }
-
-      const { data, error } = await query.limit(1).maybeSingle();
-      if (error) {
-        console.warn("Error looking up voucher in Supabase:", error.message);
-        // Fallback: try fetching all or checking case-insensitive
-        const { data: fallbackList } = await supabase.from('vouchers').select('*').ilike('voucher_num', cleanTarget).limit(1);
-        if (fallbackList && fallbackList.length > 0) {
-          return mapVoucher(fallbackList[0]);
-        }
-        return null;
-      }
-
-      if (data) {
-        return mapVoucher(data);
-      }
-      return null;
-    } catch (err) {
-      console.error("System error in getVoucherByIdOrNum:", err);
+      const { data, error } = await supabase
+        .from('accounts')
+        .select('id, code, name, type, cell, location, currency, company_name, contact_number, logo_url')
+        .eq('id', id)
+        .limit(1)
+        .maybeSingle();
+      if (error || !data) return null;
+      return {
+        id: data.id,
+        code: data.code,
+        name: data.name,
+        type: data.type as AccountType,
+        cell: data.cell,
+        location: data.location,
+        currency: (data.currency as Currency) || Currency.PKR,
+        balance: 0,
+        companyName: data.company_name,
+        contactNumber: data.contact_number,
+        logoUrl: data.logo_url,
+        ledger: []
+      };
+    } catch {
       return null;
     }
+  };
+
+  const safeDecodeParam = (val: string): string => {
+    try {
+      return decodeURIComponent(val).trim();
+    } catch {
+      return val.trim();
+    }
+  };
+
+  export const getVoucherByIdOrNum = async (idOrNum: string, fallbackNum?: string): Promise<Voucher | null> => {
+    const candidates = [idOrNum, fallbackNum]
+      .filter((x): x is string => Boolean(x && x.trim()))
+      .map(safeDecodeParam)
+      .filter((val, idx, arr) => arr.findIndex(v => v.toLowerCase() === val.toLowerCase()) === idx);
+
+    if (candidates.length === 0) return null;
+
+    for (const cleanTarget of candidates) {
+      try {
+        // 1. Check cached vouchers if available
+        if (vouchersCache?.data) {
+          const cached = vouchersCache.data.find(v =>
+            (v.id && v.id.toLowerCase() === cleanTarget.toLowerCase()) ||
+            (v.voucherNum && v.voucherNum.toLowerCase() === cleanTarget.toLowerCase())
+          );
+          if (cached) return cached;
+        }
+
+        // 2. Query Supabase by UUID or voucher_num
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanTarget);
+        if (isUuid) {
+          const { data } = await supabase
+            .from('vouchers')
+            .select('*')
+            .eq('id', cleanTarget)
+            .limit(1)
+            .maybeSingle();
+          if (data) return mapVoucher(data);
+        }
+
+        const { data: exactNum } = await supabase
+          .from('vouchers')
+          .select('*')
+          .eq('voucher_num', cleanTarget)
+          .limit(1)
+          .maybeSingle();
+        if (exactNum) return mapVoucher(exactNum);
+
+        // 3. Case-insensitive fallback (handles lowercase/uppercase differences)
+        const { data: ilikeList } = await supabase
+          .from('vouchers')
+          .select('*')
+          .ilike('voucher_num', cleanTarget)
+          .limit(1);
+        if (ilikeList && ilikeList.length > 0) {
+          return mapVoucher(ilikeList[0]);
+        }
+      } catch (err) {
+        console.error("System error in getVoucherByIdOrNum:", err);
+      }
+    }
+    return null;
   };
 
   export const getConfig = async (forceRefresh = false): Promise<AppConfig & { fontSize?: number }> => {
@@ -310,6 +359,7 @@ export const invalidateDbCache = (target?: 'accounts' | 'vouchers' | 'config' | 
           banks: [],
           hotelPoliciesShow: true,
           hotelPoliciesText: "The usual check-in time is 2:00/4:00 PM hours however this might vary from hotel to hotel and with different destinations.\n\nRooms may not be available for early check-in, unless especially required in advance. However, luggage may be deposited at the hotel reception and collected once the room is allotted.\n\nNote that reservation may be canceled automatically after 18:00 hours if hotel is not informed about the approximate time of late arrivals.\n\nThe usual checkout time is at 12:00 hours however this might vary from hotel to hotel and with different destinations. Any late checkout may involve additional charges. Please check with the hotel reception in advance.\n\nFor any specific queries related to a particular hotel, kindly reach out to local support team for further assistance",
+          publicWebUrl: localDvConfig.publicWebUrl || undefined,
           detailedVoucherPrefix: localDvConfig.detailedVoucherPrefix || 'UB-',
           detailedVoucherUrduTerms: Array.isArray(localDvConfig.detailedVoucherUrduTerms) ? localDvConfig.detailedVoucherUrduTerms : undefined
         };
@@ -337,6 +387,7 @@ export const invalidateDbCache = (target?: 'accounts' | 'vouchers' | 'config' | 
         autoRefreshIntervalMinutes: d.auto_refresh_interval_minutes || 5,
         hotelPoliciesShow: d.hotel_policies_show !== false,
         hotelPoliciesText: d.hotel_policies_text || "The usual check-in time is 2:00/4:00 PM hours however this might vary from hotel to hotel and with different destinations.\n\nRooms may not be available for early check-in, unless especially required in advance. However, luggage may be deposited at the hotel reception and collected once the room is allotted.\n\nNote that reservation may be canceled automatically after 18:00 hours if hotel is not informed about the approximate time of late arrivals.\n\nThe usual checkout time is at 12:00 hours however this might vary from hotel to hotel and with different destinations. Any late checkout may involve additional charges. Please check with the hotel reception in advance.\n\nFor any specific queries related to a particular hotel, kindly reach out to local support team for further assistance",
+        publicWebUrl: d.public_web_url || localDvConfig.publicWebUrl || undefined,
         detailedVoucherPrefix: d.detailed_voucher_prefix || localDvConfig.detailedVoucherPrefix || 'UB-',
         detailedVoucherUrduTerms: Array.isArray(d.detailed_voucher_urdu_terms) && d.detailed_voucher_urdu_terms.length > 0
           ? d.detailed_voucher_urdu_terms
@@ -367,6 +418,7 @@ export const invalidateDbCache = (target?: 'accounts' | 'vouchers' | 'config' | 
         autoRefreshIntervalMinutes: 5,
         hotelPoliciesShow: true,
         hotelPoliciesText: "The usual check-in time is 2:00/4:00 PM hours however this might vary from hotel to hotel and with different destinations.\n\nRooms may not be available for early check-in, unless especially required in advance. However, luggage may be deposited at the hotel reception and collected once the room is allotted.\n\nNote that reservation may be canceled automatically after 18:00 hours if hotel is not informed about the approximate time of late arrivals.\n\nThe usual checkout time is at 12:00 hours however this might vary from hotel to hotel and with different destinations. Any late checkout may involve additional charges. Please check with the hotel reception in advance.\n\nFor any specific queries related to a particular hotel, kindly reach out to local support team for further assistance",
+        publicWebUrl: localDvConfig.publicWebUrl || undefined,
         detailedVoucherPrefix: localDvConfig.detailedVoucherPrefix || 'UB-',
         detailedVoucherUrduTerms: Array.isArray(localDvConfig.detailedVoucherUrduTerms) ? localDvConfig.detailedVoucherUrduTerms : undefined
       };
@@ -380,6 +432,7 @@ export const invalidateDbCache = (target?: 'accounts' | 'vouchers' | 'config' | 
         localStorage.setItem(
           'tlp_detailed_voucher_config',
           JSON.stringify({
+            publicWebUrl: config.publicWebUrl?.trim() || '',
             detailedVoucherPrefix: config.detailedVoucherPrefix || 'UB-',
             detailedVoucherUrduTerms: config.detailedVoucherUrduTerms,
           })

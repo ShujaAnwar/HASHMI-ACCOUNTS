@@ -85,8 +85,8 @@ const Vouchers: React.FC<VouchersProps> = ({ config, refreshKey: globalRefreshKe
   const [previewScale, setPreviewScale] = useState(1);
   const [previewContentHeight, setPreviewContentHeight] = useState<number | null>(null);
   
-  const qrCodeSize = config?.voucherQRCodeSize || 64;
-  const headerQrSize = Math.min(Math.max(qrCodeSize, 52), 60);
+  const qrCodeSize = config?.voucherQRCodeSize || 72;
+  const headerQrSize = Math.min(Math.max(qrCodeSize, 62), 76);
   const showVoucherQR = config?.showVoucherQRCode !== false;
 
   useEffect(() => {

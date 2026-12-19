@@ -1131,56 +1131,172 @@ export const DetailedVoucherService = {
     }
   },
 
-  async getByIdOrNo(idOrNo: string): Promise<DetailedVoucher | null> {
-    if (!idOrNo) return null;
-    const cleanTarget = decodeURIComponent(idOrNo).trim();
+  async getByIdOrNo(idOrNo: string, fallbackNo?: string): Promise<DetailedVoucher | null> {
+    const safeDecode = (val: string) => {
+      try {
+        return decodeURIComponent(val).trim();
+      } catch {
+        return val.trim();
+      }
+    };
+    const candidates = [idOrNo, fallbackNo]
+      .filter((x): x is string => Boolean(x && x.trim()))
+      .map(safeDecode)
+      .filter((val, idx, arr) => arr.findIndex((v) => v.toLowerCase() === val.toLowerCase()) === idx);
+    if (candidates.length === 0) return null;
+
     const local = readLocalVouchers();
-    const localMatch =
-      local.find(
-        (v) =>
-          v.id.toLowerCase() === cleanTarget.toLowerCase() ||
-          v.voucherNo.toLowerCase() === cleanTarget.toLowerCase()
-      ) || undefined;
 
-    try {
-      const isUuid =
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanTarget);
-      let query = supabase.from('detailed_vouchers').select('*');
-      if (isUuid) {
-        query = query.or(`id.eq.${cleanTarget},voucher_no.eq.${cleanTarget}`);
-      } else {
-        query = query.ilike('voucher_no', cleanTarget);
-      }
+    for (const cleanTarget of candidates) {
+      const localMatch =
+        local.find(
+          (v) =>
+            v.id.toLowerCase() === cleanTarget.toLowerCase() ||
+            v.voucherNo.toLowerCase() === cleanTarget.toLowerCase()
+        ) || undefined;
 
-      const { data: row, error } = await query.limit(1).maybeSingle();
-      if (error) {
-        if (isMissingTableError(error)) {
-          localFallbackActive = true;
+      try {
+        const isUuid =
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanTarget);
+        let row: any = null;
+        if (isUuid) {
+          const { data, error } = await supabase
+            .from('detailed_vouchers')
+            .select('*')
+            .eq('id', cleanTarget)
+            .limit(1)
+            .maybeSingle();
+          if (error) {
+            if (isMissingTableError(error)) localFallbackActive = true;
+            throw error;
+          }
+          row = data;
         }
-        throw error;
+
+        if (!row) {
+          const { data, error } = await supabase
+            .from('detailed_vouchers')
+            .select('*')
+            .ilike('voucher_no', cleanTarget)
+            .limit(1)
+            .maybeSingle();
+          if (error) {
+            if (isMissingTableError(error)) localFallbackActive = true;
+            throw error;
+          }
+          row = data;
+        }
+
+        if (row) {
+          const [mutRes, accRes, trnRes, fltRes] = await Promise.all([
+            supabase.from('voucher_mutamers').select('*').eq('voucher_id', row.id),
+            supabase.from('voucher_accommodations').select('*').eq('voucher_id', row.id),
+            supabase.from('voucher_transports').select('*').eq('voucher_id', row.id),
+            supabase.from('voucher_flights').select('*').eq('voucher_id', row.id),
+          ]);
+          return mapRowToDetailedVoucher(
+            row,
+            mutRes.data || [],
+            accRes.data || [],
+            trnRes.data || [],
+            fltRes.data || [],
+            localMatch
+          );
+        }
+      } catch {
+        // Continue to next candidate / local fallback
       }
 
-      if (row) {
-        const [mutRes, accRes, trnRes, fltRes] = await Promise.all([
-          supabase.from('voucher_mutamers').select('*').eq('voucher_id', row.id),
-          supabase.from('voucher_accommodations').select('*').eq('voucher_id', row.id),
-          supabase.from('voucher_transports').select('*').eq('voucher_id', row.id),
-          supabase.from('voucher_flights').select('*').eq('voucher_id', row.id),
-        ]);
-        return mapRowToDetailedVoucher(
-          row,
-          mutRes.data || [],
-          accRes.data || [],
-          trnRes.data || [],
-          fltRes.data || [],
-          localMatch
-        );
-      }
-    } catch {
-      // Fallback to localStorage below
+      if (localMatch) return localMatch;
     }
 
-    return localMatch || null;
+    return null;
+  },
+
+  async getByIdOrNoWithSource(
+    idOrNo: string,
+    fallbackNo?: string
+  ): Promise<{ voucher: DetailedVoucher | null; source: 'live' | 'local' | 'not_found' }> {
+    const safeDecode = (val: string) => {
+      try {
+        return decodeURIComponent(val).trim();
+      } catch {
+        return val.trim();
+      }
+    };
+    const candidates = [idOrNo, fallbackNo]
+      .filter((x): x is string => Boolean(x && x.trim()))
+      .map(safeDecode)
+      .filter((val, idx, arr) => arr.findIndex((v) => v.toLowerCase() === val.toLowerCase()) === idx);
+    if (candidates.length === 0) return { voucher: null, source: 'not_found' };
+
+    const local = readLocalVouchers();
+
+    for (const cleanTarget of candidates) {
+      const localMatch =
+        local.find(
+          (v) =>
+            v.id.toLowerCase() === cleanTarget.toLowerCase() ||
+            v.voucherNo.toLowerCase() === cleanTarget.toLowerCase()
+        ) || undefined;
+
+      try {
+        const isUuid =
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanTarget);
+        let row: any = null;
+        if (isUuid) {
+          const { data, error } = await supabase
+            .from('detailed_vouchers')
+            .select('*')
+            .eq('id', cleanTarget)
+            .limit(1)
+            .maybeSingle();
+          if (error) {
+            if (isMissingTableError(error)) localFallbackActive = true;
+            throw error;
+          }
+          row = data;
+        }
+        if (!row) {
+          const { data, error } = await supabase
+            .from('detailed_vouchers')
+            .select('*')
+            .ilike('voucher_no', cleanTarget)
+            .limit(1)
+            .maybeSingle();
+          if (error) {
+            if (isMissingTableError(error)) localFallbackActive = true;
+            throw error;
+          }
+          row = data;
+        }
+        if (row) {
+          const [mutRes, accRes, trnRes, fltRes] = await Promise.all([
+            supabase.from('voucher_mutamers').select('*').eq('voucher_id', row.id),
+            supabase.from('voucher_accommodations').select('*').eq('voucher_id', row.id),
+            supabase.from('voucher_transports').select('*').eq('voucher_id', row.id),
+            supabase.from('voucher_flights').select('*').eq('voucher_id', row.id),
+          ]);
+          return {
+            voucher: mapRowToDetailedVoucher(
+              row,
+              mutRes.data || [],
+              accRes.data || [],
+              trnRes.data || [],
+              fltRes.data || [],
+              localMatch
+            ),
+            source: 'live',
+          };
+        }
+      } catch {
+        // fallback to local
+      }
+      if (localMatch) {
+        return { voucher: localMatch, source: 'local' };
+      }
+    }
+    return { voucher: null, source: 'not_found' };
   },
 
   async generateNextVoucherNo(prefixInput?: string): Promise<string> {

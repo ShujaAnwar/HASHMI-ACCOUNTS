@@ -38,8 +38,8 @@ const DetailedVoucherDocument: React.FC<DetailedVoucherDocumentProps> = ({
   useEffect(() => {
     let active = true;
     generateQRCodeDataUrl(verificationUrl, {
-      width: 180,
-      margin: 1,
+      width: 320,
+      margin: 2,
       color: { dark: '#0f172a', light: '#ffffff' },
     }).then((url) => {
       if (active && url) setQrDataUrl(url);
@@ -853,20 +853,21 @@ const DetailedVoucherDocument: React.FC<DetailedVoucherDocumentProps> = ({
             </div>
           </div>
 
-          {/* QR Code Verification Block (Best Fit, Never Clipped) */}
-          <div className="w-[78px] shrink-0 flex flex-col items-center justify-center border border-slate-400 rounded p-1 bg-white">
+          {/* QR Code Verification Block (Crisp High-DPI, Never Clipped) */}
+          <div className="w-[86px] shrink-0 flex flex-col items-center justify-center border border-slate-400 rounded p-1 bg-white">
             {qrDataUrl ? (
               <img
                 src={qrDataUrl}
                 alt={`Verify ${voucher.voucherNo}`}
-                className="w-[66px] h-[66px] object-contain"
+                style={{ imageRendering: 'pixelated' }}
+                className="w-[74px] h-[74px] object-contain block"
               />
             ) : (
-              <div className="w-[66px] h-[66px] bg-slate-100 flex items-center justify-center text-[8px] text-slate-400">
+              <div className="w-[74px] h-[74px] bg-slate-100 flex items-center justify-center text-[8px] text-slate-400">
                 QR
               </div>
             )}
-            <span className="text-[6px] font-extrabold uppercase tracking-wider text-slate-600 mt-0.5">
+            <span className="text-[6px] font-extrabold uppercase tracking-wider text-slate-700 mt-0.5 whitespace-nowrap">
               SCAN TO VERIFY
             </span>
           </div>

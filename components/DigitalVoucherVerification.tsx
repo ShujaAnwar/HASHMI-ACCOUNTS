@@ -4,8 +4,11 @@ import { decodeVoucherData, VerifiedVoucherPayload } from '../utils/voucherQrHel
 import { formatDate, resolveNights } from '../utils/format';
 import { generateA4PdfFromElement, printA4ElementFitToPage } from '../utils/voucherPdf';
 import VoucherQRCode from './VoucherQRCode';
-import { getVoucherByIdOrNum, getAccounts, getConfig } from '../services/db';
+import { getAccountBasicById, getVoucherByIdOrNum, getConfig } from '../services/db';
+import { DetailedVoucherService } from '../services/DetailedVoucherService';
 import { supabase } from '../services/supabase';
+import { DetailedVoucher } from '../types';
+import DetailedVoucherVerification from './DetailedVoucherVerification';
 
 interface DigitalVoucherVerificationProps {
   voucherNumFromUrl?: string;
@@ -56,6 +59,10 @@ export const DigitalVoucherVerification: React.FC<DigitalVoucherVerificationProp
   onOpenInApp
 }) => {
   const [voucher, setVoucher] = useState<Voucher | null>(voucherObj || null);
+  const [detailedVoucherMatch, setDetailedVoucherMatch] = useState<DetailedVoucher | null>(null);
+  const [verifySource, setVerifySource] = useState<'loading' | 'live' | 'snapshot' | 'not_found'>(
+    voucherObj ? 'live' : 'loading'
+  );
   const [config, setConfig] = useState<AppConfig | null>(initialConfig || null);
   const [accounts, setAccounts] = useState<Account[]>(initialAccounts);
   const [loading, setLoading] = useState<boolean>(!voucherObj);
@@ -77,86 +84,122 @@ export const DigitalVoucherVerification: React.FC<DigitalVoucherVerificationProp
     });
   }, []);
 
-  // Fetch voucher, config and accounts if needed
+  // Fetch voucher FIRST (fast single-row query; never download entire ledger on public QR scan!)
   useEffect(() => {
     let isMounted = true;
 
+    const loadSingleAccounts = async (customerId?: string, vendorId?: string) => {
+      const ids = [customerId, vendorId].filter((id): id is string => Boolean(id));
+      const missing = ids.filter((id) => !initialAccounts.some((a) => a.id === id));
+      if (missing.length === 0) return;
+      const results = await Promise.all(missing.map((id) => getAccountBasicById(id)));
+      const found = results.filter((a): a is Account => Boolean(a));
+      if (isMounted && found.length > 0) {
+        setAccounts((prev) => {
+          const map = new Map<string, Account>();
+          prev.forEach((a) => map.set(a.id, a));
+          found.forEach((a) => map.set(a.id, a));
+          return Array.from(map.values());
+        });
+      }
+    };
+
     const loadData = async () => {
-      // 1. Ensure config is available
-      if (!config) {
-        try {
-          const cfg = await getConfig();
-          if (isMounted && cfg) setConfig(cfg);
-        } catch (e) {
-          console.warn("Failed to load config for verification:", e);
-        }
-      }
+      const configPromise = initialConfig ? Promise.resolve(initialConfig) : getConfig().catch(() => null);
 
-      // 2. Ensure accounts are available
-      if (accounts.length === 0) {
-        try {
-          const accs = await getAccounts();
-          if (isMounted && accs) setAccounts(accs);
-        } catch (e) {
-          console.warn("Failed to load accounts for verification:", e);
-        }
-      }
-
-      // 3. If voucher already provided, done
       if (voucherObj) {
         if (isMounted) {
           setVoucher(voucherObj);
+          setVerifySource('live');
           setLoading(false);
         }
+        loadSingleAccounts(voucherObj.customerId, voucherObj.vendorId);
         return;
       }
 
-      // 4. Fetch voucher by id or voucher number
-      const targetQuery = voucherIdFromUrl || voucherNumFromUrl;
-      if (targetQuery) {
-        setLoading(true);
-        try {
-          const fetched = await getVoucherByIdOrNum(targetQuery);
-          if (isMounted) {
-            if (fetched) {
-              setVoucher(fetched);
-              setNotFound(false);
-            } else {
-              // Check backwards compatibility for encoded payload
-              if (encodedDataFromUrl) {
-                const decoded = decodeVoucherData(encodedDataFromUrl);
-                if (decoded) {
-                  setVoucher({
-                    id: voucherIdFromUrl || 'qr-v',
-                    voucherNum: decoded.vNum || targetQuery,
-                    type: (decoded.type as VoucherType) || VoucherType.HOTEL,
-                    date: decoded.date,
-                    totalAmountPKR: decoded.amt || 0,
-                    currency: (decoded.curr as Currency) || Currency.PKR,
-                    roe: decoded.roe || 1,
-                    reference: decoded.ref,
-                    details: decoded.details,
-                    customerId: '',
-                    description: 'Digital E-Voucher Reference'
-                  } as Voucher);
-                  setNotFound(false);
-                  setLoading(false);
-                  return;
-                }
-              }
-              setNotFound(true);
-            }
+      const primaryTarget = voucherNumFromUrl || voucherIdFromUrl || '';
+      const secondaryTarget =
+        voucherNumFromUrl && voucherIdFromUrl && voucherNumFromUrl !== voucherIdFromUrl
+          ? voucherIdFromUrl
+          : undefined;
+
+      setLoading(true);
+      setVerifySource('loading');
+
+      try {
+        if (primaryTarget || secondaryTarget) {
+          const fetched = await getVoucherByIdOrNum(primaryTarget, secondaryTarget);
+          if (!isMounted) return;
+
+          if (fetched) {
+            setVoucher(fetched);
+            setVerifySource('live');
+            setNotFound(false);
             setLoading(false);
+            configPromise.then((cfg) => {
+              if (isMounted && cfg) setConfig(cfg);
+            });
+            loadSingleAccounts(fetched.customerId, fetched.vendorId);
+            return;
           }
-        } catch (err) {
-          console.error("Error fetching voucher record:", err);
-          if (isMounted) {
-            setNotFound(true);
+
+          // Cross-check Detailed Vouchers table in case a UB-... voucher was scanned with ?verify=
+          const dvResult = await DetailedVoucherService.getByIdOrNoWithSource(
+            primaryTarget,
+            secondaryTarget
+          );
+          if (!isMounted) return;
+          if (dvResult.voucher) {
+            setDetailedVoucherMatch(dvResult.voucher);
+            const cfg = await configPromise;
+            if (isMounted && cfg) setConfig(cfg);
             setLoading(false);
+            return;
           }
         }
-      } else {
+
+        // Offline / un-synced fallback from embedded QR payload
+        if (encodedDataFromUrl) {
+          const decoded = decodeVoucherData(encodedDataFromUrl);
+          if (decoded && (decoded.vNum || decoded.pax || decoded.details?.hotelName)) {
+            if (isMounted) {
+              setVoucher({
+                id: voucherIdFromUrl || 'qr-v',
+                voucherNum: decoded.vNum || primaryTarget || 'VOUCHER',
+                type: (decoded.type as VoucherType) || VoucherType.HOTEL,
+                date: decoded.date || new Date().toISOString().split('T')[0],
+                totalAmountPKR: decoded.amt || 0,
+                currency: (decoded.curr as Currency) || Currency.PKR,
+                roe: decoded.roe || 1,
+                reference: decoded.ref,
+                details: {
+                  ...(decoded.details || {}),
+                  paxName: decoded.details?.paxName || decoded.pax || '',
+                },
+                customerId: '',
+                description: 'Digital E-Voucher Reference',
+              } as Voucher);
+              setVerifySource('snapshot');
+              setNotFound(false);
+              setLoading(false);
+            }
+            const cfg = await configPromise;
+            if (isMounted && cfg) setConfig(cfg);
+            return;
+          }
+        }
+
+        const cfg = await configPromise;
         if (isMounted) {
+          if (cfg) setConfig(cfg);
+          setVerifySource('not_found');
+          setNotFound(true);
+          setLoading(false);
+        }
+      } catch (err) {
+        console.error('Error fetching voucher record:', err);
+        if (isMounted) {
+          setVerifySource('not_found');
           setNotFound(true);
           setLoading(false);
         }
@@ -168,7 +211,20 @@ export const DigitalVoucherVerification: React.FC<DigitalVoucherVerificationProp
     return () => {
       isMounted = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voucherObj, voucherIdFromUrl, voucherNumFromUrl, encodedDataFromUrl]);
+
+  if (detailedVoucherMatch) {
+    return (
+      <DetailedVoucherVerification
+        voucherObj={detailedVoucherMatch}
+        config={config || initialConfig}
+        accounts={accounts}
+        onClose={onClose}
+        isStandalonePage={isStandalonePage}
+      />
+    );
+  }
 
   // Handle staff passcode authorization (allows authorized agency staff to view full internal record)
   const handleStaffLogin = (e: React.FormEvent) => {
@@ -371,15 +427,37 @@ export const DigitalVoucherVerification: React.FC<DigitalVoucherVerificationProp
       {/* Top Action Bar (No-Print) */}
       <div className="w-full max-w-4xl bg-white dark:bg-slate-900 rounded-2xl shadow-xl p-3 sm:p-4 mb-4 flex flex-wrap items-center justify-between gap-3 border border-slate-100 dark:border-slate-800 no-print">
         <div className="flex items-center space-x-2.5">
-          <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 flex items-center justify-center text-lg shadow-inner font-black">
-            ✓
+          <div className={`w-10 h-10 rounded-xl border flex items-center justify-center text-lg shadow-inner font-black ${
+            voucher.status === 'VOID'
+              ? 'bg-rose-500/20 text-rose-600 border-rose-500/30'
+              : verifySource === 'snapshot'
+                ? 'bg-amber-500/20 text-amber-600 border-amber-500/30'
+                : 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+          }`}>
+            {voucher.status === 'VOID' || verifySource === 'snapshot' ? '!' : '✓'}
           </div>
           <div>
             <div className="flex items-center gap-1.5">
-              <span className="text-[9px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                Official E-Voucher Verification
+              <span className={`text-[9px] font-black uppercase tracking-wider ${
+                voucher.status === 'VOID'
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : verifySource === 'snapshot'
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-emerald-600 dark:text-emerald-400'
+              }`}>
+                {voucher.status === 'VOID'
+                  ? 'Cancelled / Void Voucher'
+                  : verifySource === 'snapshot'
+                    ? 'QR Snapshot — Sync Pending'
+                    : 'Official E-Voucher Verification'}
               </span>
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                voucher.status === 'VOID'
+                  ? 'bg-rose-500'
+                  : verifySource === 'snapshot'
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500'
+              }`}></span>
             </div>
             <p className="text-xs font-bold text-slate-800 dark:text-white font-mono flex items-center gap-2">
               <span>{voucher.voucherNum}</span>
@@ -508,9 +586,19 @@ export const DigitalVoucherVerification: React.FC<DigitalVoucherVerificationProp
           <div className="relative z-10 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
               <div className="flex items-center space-x-2 mb-2">
-                <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest bg-emerald-500 text-white shadow-sm flex items-center gap-1">
-                  <span>✓</span> AUTHENTICATED DIGITAL RECORD
-                </span>
+                {voucher.status === 'VOID' ? (
+                  <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest bg-rose-600 text-white shadow-sm flex items-center gap-1">
+                    <span>!</span> CANCELLED / VOID VOUCHER
+                  </span>
+                ) : verifySource === 'snapshot' ? (
+                  <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest bg-amber-500 text-slate-950 shadow-sm flex items-center gap-1">
+                    <span>!</span> QR SNAPSHOT (SYNC PENDING)
+                  </span>
+                ) : (
+                  <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest bg-emerald-500 text-white shadow-sm flex items-center gap-1">
+                    <span>✓</span> AUTHENTICATED DIGITAL RECORD
+                  </span>
+                )}
                 <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest bg-white/10 text-slate-300 font-mono">
                   {voucher.type}
                 </span>

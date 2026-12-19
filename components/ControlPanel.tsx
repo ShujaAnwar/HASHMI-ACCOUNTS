@@ -485,6 +485,19 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ config: initialConfig, onCo
                     <label className="text-[10px] font-bold text-slate-500 uppercase mb-2 block tracking-widest">Corporate Address</label>
                     <textarea className="w-full bg-slate-50 dark:bg-slate-800 border-none rounded-xl p-4 h-24 font-medium text-sm shadow-inner resize-none outline-none" value={config.companyAddress} onChange={e => setConfig({...config, companyAddress: e.target.value})} />
                   </div>
+                  <div className="md:col-span-2">
+                    <label className="text-[10px] font-bold text-emerald-600 uppercase mb-2 block tracking-widest">Public QR Verification Website URL</label>
+                    <input
+                      type="url"
+                      className="w-full bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900 rounded-xl p-4 text-sm font-mono font-bold outline-none"
+                      value={config.publicWebUrl || ''}
+                      onChange={e => setConfig({...config, publicWebUrl: e.target.value})}
+                      placeholder="https://hashmi-accounts.vercel.app"
+                    />
+                    <p className="text-[9px] text-slate-500 mt-1.5 ml-1">
+                      Leave blank to auto-use your live domain (defaults to https://hashmi-accounts.vercel.app when printing from local/preview URLs).
+                    </p>
+                  </div>
                   <div className="md:col-span-2 bg-blue-50/50 dark:bg-blue-900/10 p-4 rounded-xl flex items-center justify-between border border-blue-100 dark:border-blue-900/30">
                     <div className="flex flex-col">
                       <span className="text-[10px] font-black uppercase tracking-widest text-blue-600">Smart Hotel Lists</span>

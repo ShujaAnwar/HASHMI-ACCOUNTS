@@ -45,8 +45,8 @@ export const VoucherQRCode: React.FC<VoucherQRCodeProps> = ({
       }
 
       generateQRCodeDataUrl(verificationUrl, {
-        width: Math.max(size * 3, 260), // High-DPI for crisp printing & PDF export
-        margin: 1,
+        width: Math.max(size * 4, 320), // High-DPI for crisp printing & PDF export
+        margin: 2,
         color: { dark: darkColor, light: '#ffffff' }
       }).then(url => {
         if (url) {
@@ -68,17 +68,17 @@ export const VoucherQRCode: React.FC<VoucherQRCodeProps> = ({
     <div 
       className={`inline-flex flex-col items-center select-none ${onClick ? 'cursor-pointer hover:opacity-90 transition-opacity' : ''} ${className}`}
       onClick={onClick}
-      title="Scan with any smartphone camera to verify this voucher online or view digital details"
+      title="Scan with any smartphone camera to verify this voucher online"
     >
       <div 
         style={{ width: `${size}px`, height: `${size}px` }}
-        className="p-1 bg-white border border-slate-300 dark:border-slate-700 rounded-md shadow-xs flex items-center justify-center overflow-hidden shrink-0"
+        className="p-0.5 bg-white border border-slate-300 dark:border-slate-700 rounded-md shadow-xs flex items-center justify-center overflow-hidden shrink-0"
       >
         {qrDataUrl ? (
           <img 
             src={qrDataUrl} 
             alt={`QR Code for Voucher ${voucher.voucherNum}`}
-            style={{ width: `${size - 8}px`, height: `${size - 8}px` }}
+            style={{ width: `${size - 4}px`, height: `${size - 4}px`, imageRendering: 'pixelated' }}
             className="object-contain block max-w-full max-h-full"
           />
         ) : (

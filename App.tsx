@@ -92,9 +92,19 @@ const App: React.FC = () => {
     // Initial data load
     refreshConfig();
 
-    // Check for public QR verification parameters in URL
+    // Check for public QR verification parameters in URL (supports search query & hash query)
     if (typeof window !== 'undefined') {
-      const urlParams = new URLSearchParams(window.location.search);
+      let urlParams = new URLSearchParams(window.location.search);
+      if (
+        !urlParams.get('verifyDetailed') &&
+        !urlParams.get('verify') &&
+        window.location.hash &&
+        window.location.hash.includes('?')
+      ) {
+        const hashQuery = window.location.hash.slice(window.location.hash.indexOf('?'));
+        urlParams = new URLSearchParams(hashQuery);
+      }
+
       const rawDetailedVerify = urlParams.get('verifyDetailed');
       if (rawDetailedVerify) {
         setPublicDetailedVerifyParams({

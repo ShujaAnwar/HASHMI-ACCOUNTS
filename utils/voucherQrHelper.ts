@@ -1,5 +1,7 @@
 import QRCode from 'qrcode';
-import { Voucher, VoucherType, Currency, AppConfig } from '../types';
+import { Voucher, Currency, AppConfig } from '../types';
+
+export const DEFAULT_PUBLIC_WEB_URL = 'https://hashmi-accounts.vercel.app';
 
 export interface VerifiedVoucherPayload {
   vNum: string;
@@ -14,134 +16,6 @@ export interface VerifiedVoucherPayload {
   comp?: string;
   details?: any;
 }
-
-/**
- * Compactly encodes key voucher details into a base64 string for URL embedding.
- */
-export const encodeVoucherData = (voucher: Voucher, config?: AppConfig): string => {
-  try {
-    const payload: VerifiedVoucherPayload = {
-      vNum: voucher.voucherNum,
-      type: voucher.type,
-      date: voucher.date?.split('T')[0] || '',
-      pax: voucher.details?.paxName || voucher.details?.headName || '',
-      amt: voucher.totalAmountPKR || 0,
-      curr: voucher.currency || Currency.PKR,
-      roe: voucher.roe || 1,
-      ref: voucher.reference || voucher.details?.bookingRef || '',
-      comp: config?.companyName || 'Hashmi Travel Solutions',
-      details: {
-        hotel: voucher.details?.hotelName,
-        city: voucher.details?.city,
-        fromDate: voucher.details?.fromDate?.split('T')[0],
-        toDate: voucher.details?.toDate?.split('T')[0],
-        rooms: voucher.details?.numRooms,
-        nights: voucher.details?.numNights,
-        roomType: voucher.details?.roomType,
-        sector: voucher.details?.sector,
-        vehicle: voucher.details?.vehicle,
-        qty: voucher.details?.quantity,
-        itemsCount: voucher.details?.items?.length || 0,
-        items: voucher.details?.items ? voucher.details.items.slice(0, 5).map((it: any) => ({
-          hotelName: it.hotelName,
-          city: it.city,
-          fromDate: it.fromDate?.split('T')[0],
-          toDate: it.toDate?.split('T')[0],
-          sector: it.sector,
-          vehicle: it.vehicle,
-          date: it.date?.split('T')[0],
-          paxName: it.paxName,
-          quantity: it.quantity,
-          roomType: it.roomType
-        })) : undefined
-      }
-    };
-
-    const jsonStr = JSON.stringify(payload);
-    // Encode to base64 safely
-    if (typeof window !== 'undefined') {
-      return btoa(encodeURIComponent(jsonStr));
-    }
-    return Buffer.from(jsonStr).toString('base64');
-  } catch (e) {
-    console.error('Failed to encode voucher for QR:', e);
-    return '';
-  }
-};
-
-/**
- * Decodes the verification payload from a base64 query string.
- */
-export const decodeVoucherData = (encodedData: string): VerifiedVoucherPayload | null => {
-  try {
-    let jsonStr = '';
-    if (typeof window !== 'undefined') {
-      jsonStr = decodeURIComponent(atob(encodedData));
-    } else {
-      jsonStr = Buffer.from(encodedData, 'base64').toString('utf-8');
-    }
-    return JSON.parse(jsonStr);
-  } catch (e) {
-    console.error('Failed to decode voucher payload:', e);
-    return null;
-  }
-};
-
-/**
- * Generates the full public verification web URL for a voucher.
- * Security: Does NOT embed sensitive customer info, passport/CNIC data, passwords or financial records.
- * Contains only the secure unique voucher reference / token and type.
- */
-export const getVoucherVerificationUrl = (voucher: Voucher, config?: AppConfig): string => {
-  const vNum = encodeURIComponent(voucher.voucherNum || '');
-  const id = voucher.id ? encodeURIComponent(voucher.id) : '';
-  const type = encodeURIComponent(voucher.type || '');
-  const encoded = encodeVoucherData(voucher, config);
-  const dataParam = encoded ? `&d=${encodeURIComponent(encoded)}` : '';
-
-  // 1. Check for configured public web URL in AppConfig
-  const customWebUrl = (config as any)?.publicWebUrl || (config as any)?.verificationUrl;
-  if (customWebUrl && typeof customWebUrl === 'string' && customWebUrl.startsWith('http')) {
-    const cleanBase = customWebUrl.replace(/\/+$/, '');
-    return `${cleanBase}/?verify=${vNum}&id=${id}&type=${type}${dataParam}`;
-  }
-
-  // 2. Check browser location
-  if (typeof window !== 'undefined') {
-    // Desktop / offline file protocol fallback
-    if (window.location.protocol === 'file:') {
-      return `travelledger://voucher?verify=${vNum}&id=${id}&type=${type}${dataParam}`;
-    }
-
-    const origin = window.location.origin;
-    const pathname = window.location.pathname || '/';
-    return `${origin}${pathname}?verify=${vNum}&id=${id}&type=${type}${dataParam}`;
-  }
-
-  // 3. System fallback
-  return `https://travelledger.pro/?verify=${vNum}&id=${id}&type=${type}${dataParam}`;
-};
-
-/**
- * Generates QR Code Data URL (PNG image) using qrcode library.
- */
-export const generateQRCodeDataUrl = async (
-  text: string, 
-  options: { width?: number; margin?: number; color?: { dark: string; light: string } } = {}
-): Promise<string> => {
-  const { width = 200, margin = 1, color = { dark: '#0f172a', light: '#ffffff' } } = options;
-  try {
-    return await QRCode.toDataURL(text, {
-      width,
-      margin,
-      color,
-      errorCorrectionLevel: 'M'
-    });
-  } catch (err) {
-    console.error('QR Code generation error:', err);
-    return '';
-  }
-};
 
 export interface VerifiedDetailedVoucherPayload {
   vNo: string;
@@ -160,6 +34,239 @@ export interface VerifiedDetailedVoucherPayload {
   flights?: { dir: string; no: string; sector: string; dep: string; arr: string }[];
 }
 
+const safeDecodeURIComponent = (str: string): string => {
+  try {
+    return decodeURIComponent(str);
+  } catch {
+    return str;
+  }
+};
+
+/**
+ * Encodes a UTF-8 string into compact URL-safe Base64 (no %, +, /, or = padding bloat).
+ */
+const base64UrlEncode = (str: string): string => {
+  try {
+    if (typeof TextEncoder !== 'undefined' && typeof btoa !== 'undefined') {
+      const bytes = new TextEncoder().encode(str);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+    if (typeof Buffer !== 'undefined') {
+      return Buffer.from(str, 'utf-8')
+        .toString('base64')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+};
+
+/**
+ * Decodes URL-safe Base64 OR legacy btoa(encodeURIComponent(...)) strings safely.
+ * Also handles '+' converted to space ' ' by URLSearchParams.
+ */
+const decodeBase64Flexible = (raw: string): string | null => {
+  if (!raw) return null;
+  const normalized = raw.trim().replace(/ /g, '+').replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+
+  try {
+    if (typeof atob !== 'undefined' && typeof TextDecoder !== 'undefined') {
+      const binary = atob(padded);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const utf8 = new TextDecoder().decode(bytes);
+      if (utf8.trim().startsWith('{')) return utf8;
+      // Legacy format: btoa(encodeURIComponent(json))
+      const decodedLegacy = safeDecodeURIComponent(binary);
+      if (decodedLegacy.trim().startsWith('{')) return decodedLegacy;
+      return utf8;
+    }
+    if (typeof Buffer !== 'undefined') {
+      const rawBuf = Buffer.from(padded, 'base64').toString('utf-8');
+      if (rawBuf.trim().startsWith('{')) return rawBuf;
+      return safeDecodeURIComponent(rawBuf);
+    }
+  } catch {
+    // Try legacy single-step decode if URL-encoded
+    try {
+      const once = safeDecodeURIComponent(raw);
+      const norm2 = once.trim().replace(/ /g, '+').replace(/-/g, '+').replace(/_/g, '/');
+      const pad2 = norm2 + '='.repeat((4 - (norm2.length % 4)) % 4);
+      const binary = atob(pad2);
+      const decodedLegacy = safeDecodeURIComponent(binary);
+      if (decodedLegacy.trim().startsWith('{')) return decodedLegacy;
+      if (binary.trim().startsWith('{')) return binary;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+};
+
+/**
+ * Checks whether a hostname is private/local (unreachable from a customer's phone camera).
+ */
+const isPrivateOrDevHost = (hostname: string): boolean => {
+  const h = (hostname || '').toLowerCase();
+  return (
+    !h ||
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    h === '0.0.0.0' ||
+    h.endsWith('.local') ||
+    /^ais-dev-/.test(h) ||
+    /^ais-pre-/.test(h) ||
+    /\.run\.app$/.test(h) ||
+    /^\d+\.\d+\.\d+\.\d+$/.test(h)
+  );
+};
+
+/**
+ * Resolves the publicly scannable base URL for QR verification links.
+ * Priority:
+ *  1. Admin-configured `config.publicWebUrl` (or `verificationUrl`)
+ *  2. Current browser origin (if on a real public domain like Vercel)
+ *  3. Live production fallback (`DEFAULT_PUBLIC_WEB_URL`)
+ */
+export const resolveVerificationBaseUrl = (config?: AppConfig): string => {
+  const customWebUrl = (
+    (config as any)?.publicWebUrl ||
+    (config as any)?.verificationUrl ||
+    ''
+  ).trim();
+  if (customWebUrl && /^https?:\/\//i.test(customWebUrl)) {
+    return customWebUrl.replace(/\/+$/, '');
+  }
+
+  if (typeof window !== 'undefined') {
+    const { protocol, hostname, origin, pathname } = window.location;
+    if (
+      (protocol === 'https:' || protocol === 'http:') &&
+      !isPrivateOrDevHost(hostname)
+    ) {
+      const cleanPath = (pathname || '/').replace(/\/+$/, '');
+      return `${origin}${cleanPath}`;
+    }
+  }
+
+  return DEFAULT_PUBLIC_WEB_URL;
+};
+
+/**
+ * Compactly encodes key voucher details into URL-safe Base64 for offline fallback.
+ * Uses short keys to keep QR codes crisp and easy to scan on any phone camera.
+ */
+export const encodeVoucherData = (voucher: Voucher, config?: AppConfig): string => {
+  try {
+    const compact: Record<string, any> = {
+      v: voucher.voucherNum,
+      t: voucher.type,
+      d: voucher.date?.split('T')[0] || '',
+      p: (voucher.details?.paxName || voucher.details?.headName || '').slice(0, 40),
+    };
+    const hotel = voucher.details?.hotelName || voucher.details?.items?.[0]?.hotelName;
+    if (hotel) compact.h = String(hotel).slice(0, 35);
+    const ref = voucher.reference || voucher.details?.bookingRef;
+    if (ref) compact.r = String(ref).slice(0, 25);
+    const city = voucher.details?.city || voucher.details?.items?.[0]?.city;
+    if (city) compact.ct = String(city).slice(0, 20);
+    const sector = voucher.details?.sector || voucher.details?.items?.[0]?.sector;
+    if (sector) compact.sc = String(sector).slice(0, 30);
+    if (config?.companyName) compact.co = config.companyName.slice(0, 32);
+
+    const encoded = base64UrlEncode(JSON.stringify(compact));
+    // Keep QR URL short so modules remain large and instantly scannable
+    return encoded.length <= 220 ? encoded : '';
+  } catch (e) {
+    console.error('Failed to encode voucher for QR:', e);
+    return '';
+  }
+};
+
+/**
+ * Decodes either new compact payloads OR legacy VerifiedVoucherPayload formats.
+ */
+export const decodeVoucherData = (encodedData: string): VerifiedVoucherPayload | null => {
+  try {
+    const jsonStr = decodeBase64Flexible(encodedData);
+    if (!jsonStr) return null;
+    const raw = JSON.parse(jsonStr);
+    if (!raw || typeof raw !== 'object') return null;
+
+    // Legacy format
+    if (raw.vNum) return raw as VerifiedVoucherPayload;
+
+    // Compact format
+    return {
+      vNum: raw.v || '',
+      type: raw.t || 'HV',
+      date: raw.d || '',
+      pax: raw.p || '',
+      ref: raw.r || '',
+      comp: raw.co || '',
+      details: {
+        paxName: raw.p || '',
+        hotelName: raw.h || undefined,
+        hotel: raw.h || undefined,
+        city: raw.ct || undefined,
+        sector: raw.sc || undefined,
+        bookingRef: raw.r || undefined,
+      },
+    };
+  } catch (e) {
+    console.error('Failed to decode voucher payload:', e);
+    return null;
+  }
+};
+
+/**
+ * Generates the full public verification web URL for a standard voucher.
+ * Kept short and crisp so smartphone cameras scan it instantaneously.
+ */
+export const getVoucherVerificationUrl = (voucher: Voucher, config?: AppConfig): string => {
+  const base = resolveVerificationBaseUrl(config);
+  const vNum = encodeURIComponent((voucher.voucherNum || '').trim());
+  const encoded = encodeVoucherData(voucher, config);
+  const dataParam = encoded ? `&d=${encoded}` : '';
+
+  if (vNum) {
+    return `${base}/?verify=${vNum}${dataParam}`;
+  }
+  const id = voucher.id ? encodeURIComponent(voucher.id) : '';
+  return `${base}/?verify=${id}&id=${id}${dataParam}`;
+};
+
+/**
+ * Generates crisp, high-DPI QR Code Data URL (PNG image) with proper quiet zone.
+ */
+export const generateQRCodeDataUrl = async (
+  text: string,
+  options: { width?: number; margin?: number; color?: { dark: string; light: string } } = {}
+): Promise<string> => {
+  const { width = 320, margin = 2, color = { dark: '#0f172a', light: '#ffffff' } } = options;
+  try {
+    return await QRCode.toDataURL(text, {
+      width,
+      margin,
+      color,
+      errorCorrectionLevel: 'M',
+    });
+  } catch (err) {
+    console.error('QR Code generation error:', err);
+    return '';
+  }
+};
+
 export const encodeDetailedVoucherData = (dv: {
   voucherNo: string;
   manualNo?: string;
@@ -176,53 +283,75 @@ export const encodeDetailedVoucherData = (dv: {
   flights: any[];
 }): string => {
   try {
-    const totalNights = (dv.accommodations || []).reduce((s, a) => s + (Number(a.nights) || 0), 0);
-    const payload: VerifiedDetailedVoucherPayload = {
-      vNo: dv.voucherNo,
-      mNo: dv.manualNo || undefined,
-      date: dv.voucherDate,
-      brand: dv.brandName,
-      type: dv.typeLabel,
-      pkg: dv.packageName,
-      code: dv.packageCode,
-      head: dv.familyHead,
-      wa: dv.whatsapp,
-      st: dv.status,
-      paxCount: (dv.mutamers || []).length,
-      nights: totalNights,
-      hotels: (dv.accommodations || []).slice(0, 4).map((a) => ({
-        city: a.city,
-        hotel: a.orSimilar ? `${a.hotelName} OR SIMILAR` : a.hotelName,
-        checkin: a.checkin,
-        checkout: a.checkout,
-        nights: Number(a.nights) || 0,
-      })),
-      flights: (dv.flights || []).slice(0, 4).map((f) => ({
-        dir: f.direction,
-        no: f.flightNo,
-        sector: f.sector,
-        dep: f.depDatetime,
-        arr: f.arrDatetime,
-      })),
+    const totalNights = (dv.accommodations || []).reduce(
+      (s, a) => s + (Number(a.nights) || 0),
+      0
+    );
+    const compact: Record<string, any> = {
+      v: dv.voucherNo,
+      d: dv.voucherDate?.split('T')[0] || '',
+      h: (dv.familyHead || '').slice(0, 36),
+      t: (dv.typeLabel || 'PACKAGE').slice(0, 28),
+      px: (dv.mutamers || []).length,
+      nt: totalNights,
+      st: dv.status || 'Draft',
     };
-    const jsonStr = JSON.stringify(payload);
-    if (typeof window !== 'undefined') {
-      return btoa(encodeURIComponent(jsonStr));
+    if (dv.brandName) compact.b = dv.brandName.slice(0, 28);
+    if (dv.accommodations && dv.accommodations.length > 0) {
+      compact.ht = dv.accommodations.slice(0, 2).map((a: any) => [
+        (a.city || '').slice(0, 12),
+        (a.hotelName || '').slice(0, 26),
+        a.checkin ? String(a.checkin).split('T')[0] : '',
+        a.checkout ? String(a.checkout).split('T')[0] : '',
+        Number(a.nights) || 0,
+      ]);
     }
-    return Buffer.from(jsonStr).toString('base64');
+    const encoded = base64UrlEncode(JSON.stringify(compact));
+    return encoded.length <= 240 ? encoded : '';
   } catch (e) {
     console.error('Failed to encode detailed voucher for QR:', e);
     return '';
   }
 };
 
-export const decodeDetailedVoucherData = (encodedData: string): VerifiedDetailedVoucherPayload | null => {
+export const decodeDetailedVoucherData = (
+  encodedData: string
+): VerifiedDetailedVoucherPayload | null => {
   try {
-    const jsonStr =
-      typeof window !== 'undefined'
-        ? decodeURIComponent(atob(encodedData))
-        : Buffer.from(encodedData, 'base64').toString('utf-8');
-    return JSON.parse(jsonStr);
+    const jsonStr = decodeBase64Flexible(encodedData);
+    if (!jsonStr) return null;
+    const raw = JSON.parse(jsonStr);
+    if (!raw || typeof raw !== 'object') return null;
+
+    // Legacy format
+    if (raw.vNo) return raw as VerifiedDetailedVoucherPayload;
+
+    // Compact format
+    const hotels = Array.isArray(raw.ht)
+      ? raw.ht.map((arr: any) =>
+          Array.isArray(arr)
+            ? {
+                city: arr[0] || '',
+                hotel: arr[1] || '',
+                checkin: arr[2] || '',
+                checkout: arr[3] || '',
+                nights: Number(arr[4]) || 0,
+              }
+            : arr
+        )
+      : undefined;
+
+    return {
+      vNo: raw.v || '',
+      date: raw.d || '',
+      brand: raw.b || '',
+      type: raw.t || 'ALL IN ONE TRAVEL VOUCHER',
+      head: raw.h || '',
+      st: raw.st || 'Draft',
+      paxCount: Number(raw.px) || 0,
+      nights: Number(raw.nt) || 0,
+      hotels,
+    };
   } catch (e) {
     console.error('Failed to decode detailed voucher payload:', e);
     return null;
@@ -248,25 +377,14 @@ export const getDetailedVoucherVerificationUrl = (
   },
   config?: AppConfig
 ): string => {
-  const vNo = encodeURIComponent(dv.voucherNo || '');
-  const id = encodeURIComponent(dv.id || '');
+  const base = resolveVerificationBaseUrl(config);
+  const vNo = encodeURIComponent((dv.voucherNo || '').trim());
   const encoded = encodeDetailedVoucherData(dv);
-  const dataParam = encoded ? `&d=${encodeURIComponent(encoded)}` : '';
+  const dataParam = encoded ? `&d=${encoded}` : '';
 
-  const customWebUrl = (config as any)?.publicWebUrl || (config as any)?.verificationUrl;
-  if (customWebUrl && typeof customWebUrl === 'string' && customWebUrl.startsWith('http')) {
-    const cleanBase = customWebUrl.replace(/\/+$/, '');
-    return `${cleanBase}/?verifyDetailed=${vNo}&id=${id}${dataParam}`;
+  if (vNo) {
+    return `${base}/?verifyDetailed=${vNo}${dataParam}`;
   }
-
-  if (typeof window !== 'undefined') {
-    if (window.location.protocol === 'file:') {
-      return `travelledger://voucher?verifyDetailed=${vNo}&id=${id}${dataParam}`;
-    }
-    const origin = window.location.origin;
-    const pathname = window.location.pathname || '/';
-    return `${origin}${pathname}?verifyDetailed=${vNo}&id=${id}${dataParam}`;
-  }
-
-  return `https://travelledger.pro/?verifyDetailed=${vNo}&id=${id}${dataParam}`;
+  const id = encodeURIComponent(dv.id || '');
+  return `${base}/?verifyDetailed=${id}&id=${id}${dataParam}`;
 };
