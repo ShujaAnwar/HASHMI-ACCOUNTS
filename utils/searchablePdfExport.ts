@@ -223,12 +223,51 @@ export const generateSearchableLedgerPdf = ({
       }
       roeStr = String(voucher?.roe || itemRoe);
     } else if (vType === VoucherType.TRANSPORT || vType === 'TV' || vType === 'TRANSPORT') {
-      const item = pickItem(voucher?.details?.items || []) || voucher?.details;
-      const rateVal = item?.rate !== undefined ? Number(item.rate) : undefined;
-      if (rateVal && rateVal > 0) {
-        rateSar = formatNumber(rateVal, 0);
+      if (descLower.includes('service fee')) {
+        rateSar = '-';
+        rooms = '-';
+      } else {
+        const tItems = voucher?.details?.items || [];
+        let item: any = tItems.length === 1 ? tItems[0] : undefined;
+        if (!item && tItems.length > 1) {
+          const idxMatch = desc.match(/\(#(\d+)\)\s*$/) || desc.match(/\b#(\d+)\b\s*$/);
+          if (idxMatch) {
+            const idx = parseInt(idxMatch[1], 10) - 1;
+            if (tItems[idx]) item = tItems[idx];
+          }
+        }
+        const entryAmt = Number(entry.debit || 0) + Number(entry.credit || 0);
+        const rateMul = isSar ? (voucher?.roe || 1) : 1;
+        if (!item && tItems.length > 1) {
+          const bySector = tItems.filter((it: any) => {
+            if (it.isMultiSector && Array.isArray(it.subSectors) && it.subSectors.length > 0) {
+              return it.subSectors.some((s: any) => s.route && descLower.includes(String(s.route).toLowerCase()));
+            }
+            const sec = (it.sector === 'CUSTOM' ? it.customLabel : it.sector) || '';
+            return sec && descLower.includes(sec.toLowerCase());
+          });
+          const sPool = bySector.length > 0 ? bySector : tItems;
+          const byVehicle = sPool.filter((it: any) => {
+            const veh = String(it.vehicle || '').trim().toLowerCase();
+            return veh && (descLower.includes(`(${veh})`) || descLower.includes(`x ${veh})`));
+          });
+          const vPool = byVehicle.length > 0 ? byVehicle : sPool;
+          const byAmt = entryAmt > 0
+            ? vPool.find((it: any) => Math.abs((Number(it.rate || 0) * Math.max(1, Number(it.numVehicles) || 1) * rateMul) - entryAmt) <= 2)
+            : undefined;
+          item = byAmt || vPool[0];
+        }
+        item = item || voucher?.details;
+        const rateVal = item?.rate !== undefined ? Number(item.rate) : undefined;
+        const numV = Math.max(1, Number(item?.numVehicles || 1));
+        const expectedPKR = (rateVal !== undefined && !isNaN(rateVal) && rateVal > 0) ? (rateVal * numV * rateMul) : 0;
+        if (rateVal && rateVal > 0 && (entryAmt <= 0 || Math.abs(expectedPKR - entryAmt) <= 2)) {
+          rateSar = formatNumber(rateVal, 0);
+        } else if (entryAmt > 0) {
+          rateSar = formatNumber(entryAmt / rateMul / numV, 0);
+        }
+        rooms = String(item?.numVehicles || '1');
       }
-      rooms = String(item?.numVehicles || '1');
       roeStr = String(voucher?.roe || itemRoe);
     } else if (vType === VoucherType.VISA || vType === 'VV' || vType === 'VISA') {
       const item = pickItem(voucher?.details?.items || []) || voucher?.details;

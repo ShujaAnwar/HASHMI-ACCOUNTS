@@ -2760,7 +2760,7 @@ const Vouchers: React.FC<VouchersProps> = ({ config, refreshKey: globalRefreshKe
     switch (activeType) {
       case VoucherType.RECEIPT: return <ReceiptVoucherForm {...props} />;
       case VoucherType.HOTEL: return <HotelVoucherForm {...props} />;
-      case VoucherType.TRANSPORT: return <TransportVoucherForm {...props} />;
+      case VoucherType.TRANSPORT: return <TransportVoucherForm key={voucherToEdit?.id ? `${voucherToEdit.id}-${formMode}` : `tv-${formMode}`} {...props} />;
       case VoucherType.VISA: return <VisaVoucherForm {...props} />;
       case VoucherType.TICKET: return <TicketVoucherForm {...props} />;
       case VoucherType.PAYMENT: return <PaymentVoucherForm {...props} />;

@@ -278,10 +278,18 @@ import { supabase } from '../services/supabase';
       let pool = items;
       if (voucher.type === VoucherType.TRANSPORT || descLower.includes('transport:')) {
         const bySector = items.filter((it: any) => {
+          if (it.isMultiSector && Array.isArray(it.subSectors) && it.subSectors.length > 0) {
+            return it.subSectors.some((s: any) => s.route && descLower.includes(String(s.route).toLowerCase()));
+          }
           const sec = (it.sector === 'CUSTOM' ? it.customLabel : it.sector) || '';
           return sec && descLower.includes(sec.toLowerCase());
         });
-        pool = bySector.length > 0 ? bySector : items;
+        const sectorPool = bySector.length > 0 ? bySector : items;
+        const byVehicle = sectorPool.filter((it: any) => {
+          const veh = String(it.vehicle || '').trim().toLowerCase();
+          return veh && (descLower.includes(`(${veh})`) || descLower.includes(`x ${veh})`));
+        });
+        pool = byVehicle.length > 0 ? byVehicle : sectorPool;
       } else if (voucher.type === VoucherType.VISA || descLower.includes('visa:')) {
         const byPax = items.filter((it: any) => {
           const pax = it.paxName || '';
@@ -690,19 +698,26 @@ import { supabase } from '../services/supabase';
           }
         }
         displayRoe = voucher?.roe ? voucher.roe : (viewCurrency === Currency.SAR ? ((entry as any).itemRoe || currentROE) : (isSar ? itemRoe : '-'));
-      } else if (voucher?.type === VoucherType.TRANSPORT) {
-        const item = findMatchingBookingItem(entry, voucher) || voucher.details.items?.[0];
-        const rateVal = item?.rate !== undefined ? Number(item.rate) : undefined;
-        if (rateVal !== undefined && !isNaN(rateVal) && rateVal > 0) {
-          displayRateSar = rateVal.toLocaleString(undefined, { minimumFractionDigits: 0 });
+      } else if (voucher?.type === VoucherType.TRANSPORT || (voucher?.type as string) === 'TRANSPORT') {
+        if (descLower.includes('service fee')) {
+          displayRateSar = '-';
+          displayRooms = '-';
+          displayNights = '-';
         } else {
-          const amtVal = entry.debit + entry.credit;
-          const roeVal = voucher?.roe || 1;
-          const numV = Number(item?.numVehicles || 1);
-          displayRateSar = (amtVal / roeVal / numV).toLocaleString(undefined, { minimumFractionDigits: 0 });
+          const item = findMatchingBookingItem(entry, voucher) || voucher.details.items?.[0];
+          const rateVal = item?.rate !== undefined ? Number(item.rate) : undefined;
+          const amtVal = Number(entry.debit || 0) + Number(entry.credit || 0);
+          const numV = Math.max(1, Number(item?.numVehicles || 1));
+          const rateMul = isSar ? (voucher?.roe || 1) : 1;
+          const expectedPKR = (rateVal !== undefined && !isNaN(rateVal) && rateVal > 0) ? (rateVal * numV * rateMul) : 0;
+          if (rateVal !== undefined && !isNaN(rateVal) && rateVal > 0 && (amtVal <= 0 || Math.abs(expectedPKR - amtVal) <= 2)) {
+            displayRateSar = rateVal.toLocaleString(undefined, { minimumFractionDigits: 0 });
+          } else if (amtVal > 0) {
+            displayRateSar = (amtVal / rateMul / numV).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+          }
+          displayRooms = item?.numVehicles || 1;
+          displayNights = '-';
         }
-        displayRooms = item?.numVehicles || 1;
-        displayNights = '-';
         displayRoe = voucher?.roe ? voucher.roe : (viewCurrency === Currency.SAR ? ((entry as any).itemRoe || currentROE) : (isSar ? itemRoe : '-'));
       } else if (voucher?.type === VoucherType.VISA) {
         const item = findMatchingBookingItem(entry, voucher) || voucher.details.items?.[0];

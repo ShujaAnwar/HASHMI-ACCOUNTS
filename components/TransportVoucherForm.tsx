@@ -43,33 +43,51 @@ const InputLabel = ({ children }: { children?: React.ReactNode }) => (
   </label>
 );
 
+const cloneTransportItems = (items: any[] | undefined, fallbackDate: string) => {
+  if (!Array.isArray(items) || items.length === 0) {
+    return [{ sector: '', vehicle: 'Car', rate: 0, numVehicles: 1, customLabel: '', date: fallbackDate, isMultiSector: false, subSectors: [] }];
+  }
+  return items.map((item: any) => ({
+    ...item,
+    rate: Number(item.rate) || 0,
+    numVehicles: Math.max(1, Number(item.numVehicles) || 1),
+    subSectors: Array.isArray(item.subSectors) ? item.subSectors.map((sub: any) => ({ ...sub })) : []
+  }));
+};
+
 const TransportVoucherForm: React.FC<TransportVoucherFormProps> = ({ initialData, onSave, onCancel, isClone }) => {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const initialDate = initialData?.date?.split('T')[0] || new Date().toISOString().split('T')[0];
+
   useEffect(() => {
+    let active = true;
     const load = async () => {
       const [accs, conf] = await Promise.all([getAccounts(), getConfig()]);
+      if (!active) return;
       setAccounts(accs);
       setConfig(conf);
       
       // Generate automatic voucher number if creating or cloning
       if (isClone || !initialData?.voucherNum) {
         const vNum = await AccountingService.generateVoucherNumber(VoucherType.TRANSPORT, initialData?.date);
+        if (!active) return;
         setFormData(prev => ({ ...prev, voucherNum: vNum }));
       }
       
       setLoading(false);
     };
     load();
+    return () => { active = false; };
   }, [isClone, initialData]);
 
-  const [formData, setFormData] = useState({
-    date: initialData?.date?.split('T')[0] || new Date().toISOString().split('T')[0],
+  const [formData, setFormData] = useState(() => ({
+    date: initialDate,
     currency: initialData?.currency || Currency.SAR,
     roe: initialData?.roe || 1,
-    voucherNum: initialData?.voucherNum || '',
+    voucherNum: isClone ? '' : (initialData?.voucherNum || ''),
     customerId: initialData?.customerId || '',
     vendorId: initialData?.vendorId || '',
     incomeAccountId: initialData?.details?.incomeAccountId || '',
@@ -78,7 +96,7 @@ const TransportVoucherForm: React.FC<TransportVoucherFormProps> = ({ initialData
     paxName: initialData?.details?.paxName || '',
     passportNumber: initialData?.details?.passportNumber || '',
     serviceFee: initialData?.details?.serviceFee || 0,
-    items: initialData?.details?.items || [{ sector: '', vehicle: 'Car', rate: 0, numVehicles: 1, customLabel: '', date: initialData?.date?.split('T')[0] || new Date().toISOString().split('T')[0], isMultiSector: false, subSectors: [] }],
+    items: cloneTransportItems(initialData?.details?.items, initialDate),
     flightNum: initialData?.details?.flightNum || '',
     departureFrom: initialData?.details?.departureFrom || '',
     arrivalTo: initialData?.details?.arrivalTo || '',
@@ -90,7 +108,7 @@ const TransportVoucherForm: React.FC<TransportVoucherFormProps> = ({ initialData
     ksaVendorId: initialData?.details?.ksaVendorId || '',
     driverName: initialData?.details?.driverName || '',
     driverContact: initialData?.details?.driverContact || ''
-  });
+  }));
 
   const incomeAccounts = useMemo(() => accounts.filter(a => a.type === AccountType.REVENUE), [accounts]);
 
@@ -210,11 +228,17 @@ const TransportVoucherForm: React.FC<TransportVoucherFormProps> = ({ initialData
   const handleMultiSectorTemplateChange = (index: number, templateLabel: string) => {
     const newItems = [...formData.items];
     if (templateLabel === 'CUSTOM') {
-      newItems[index].subSectors = [{ route: '', date: formData.date, note: '' }];
+      newItems[index] = {
+        ...newItems[index],
+        subSectors: [{ route: '', date: formData.date, note: '' }]
+      };
     } else {
       const template = MULTI_SECTOR_COMBINATIONS.find(t => t.label === templateLabel);
       if (template) {
-        newItems[index].subSectors = template.routes.map(r => ({ route: r, date: formData.date, note: '' }));
+        newItems[index] = {
+          ...newItems[index],
+          subSectors: template.routes.map(r => ({ route: r, date: formData.date, note: '' }))
+        };
       }
     }
     setFormData({ ...formData, items: newItems });
@@ -222,22 +246,25 @@ const TransportVoucherForm: React.FC<TransportVoucherFormProps> = ({ initialData
 
   const updateSubSector = (itemIndex: number, subIndex: number, field: string, value: any) => {
     const newItems = [...formData.items];
-    const subSectors = [...newItems[itemIndex].subSectors];
+    const subSectors = [...(newItems[itemIndex].subSectors || [])];
     subSectors[subIndex] = { ...subSectors[subIndex], [field]: value };
-    newItems[itemIndex].subSectors = subSectors;
+    newItems[itemIndex] = { ...newItems[itemIndex], subSectors };
     setFormData({ ...formData, items: newItems });
   };
 
   const addSubSector = (itemIndex: number) => {
     const newItems = [...formData.items];
-    newItems[itemIndex].subSectors.push({ route: '', date: formData.date, note: '' });
+    const subSectors = [...(newItems[itemIndex].subSectors || []), { route: '', date: formData.date, note: '' }];
+    newItems[itemIndex] = { ...newItems[itemIndex], subSectors };
     setFormData({ ...formData, items: newItems });
   };
 
   const removeSubSector = (itemIndex: number, subIndex: number) => {
     const newItems = [...formData.items];
-    if (newItems[itemIndex].subSectors.length > 1) {
-      newItems[itemIndex].subSectors.splice(subIndex, 1);
+    const currentSubSectors = newItems[itemIndex].subSectors || [];
+    if (currentSubSectors.length > 1) {
+      const subSectors = currentSubSectors.filter((_: any, i: number) => i !== subIndex);
+      newItems[itemIndex] = { ...newItems[itemIndex], subSectors };
       setFormData({ ...formData, items: newItems });
     }
   };
@@ -270,7 +297,7 @@ const TransportVoucherForm: React.FC<TransportVoucherFormProps> = ({ initialData
       details: {
         paxName: formData.paxName,
         hajiId,
-        items: formData.items,
+        items: cloneTransportItems(formData.items, formData.date),
         vendorAmountPKR: vendorAmountPKR,
         incomeAmountPKR: incomeAmountPKR,
         incomeAccountId: formData.incomeAccountId,

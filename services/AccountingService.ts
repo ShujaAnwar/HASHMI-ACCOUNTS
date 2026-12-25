@@ -341,7 +341,7 @@ export class AccountingService {
       const paxName = voucher.details?.paxName || 'N/A';
 
       // 1. Post each transport item separately
-      items.forEach((item: any) => {
+      items.forEach((item: any, idx: number) => {
         const vehicleCount = Number(item.numVehicles) || 1;
         const itemRatePKR = Number(item.rate) * vehicleCount * rate;
         let sectorName = item.sector === 'CUSTOM' ? (item.customLabel || 'Custom Route') : (item.sector === 'MULTI_SECTOR' ? 'Multi-Sector' : item.sector);
@@ -353,7 +353,7 @@ export class AccountingService {
         const vehicleText = vehicleCount > 1 ? `${vehicleCount}x ${item.vehicle}` : item.vehicle;
         const movementDate = item.date || voucher.details?.departureDate || voucher.date;
         const movementDateStr = movementDate ? ` | Movement Date: ${this.formatDate(movementDate)}` : '';
-        const itemDesc = `${paxName} | ${sectorName.toUpperCase()} (${vehicleText})${movementDateStr} | ${voucher.description || ''}`;
+        const itemDesc = `${paxName} | ${sectorName.toUpperCase()} (${vehicleText})${movementDateStr} | ${voucher.description || ''} (#${idx + 1})`;
         
         if (customerId) {
           entries.push({ 
